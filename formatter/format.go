@@ -85,6 +85,9 @@ func applyTokenRules(parsed *parsedSQL, rules RulesConfig) {
 	if rules.RemoveRedundantParens {
 		removeRedundantParens(stream)
 	}
+	// Always, and last, since the rules above read keyword types: a keyword
+	// used as a name must render as a name.
+	retypeKeywordNames(parsed)
 }
 
 func render(stream antlr.TokenStream, rules RulesConfig) string {
