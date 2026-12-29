@@ -1090,7 +1090,7 @@ var testCases = []formatTestCase{
 	{
 		name:     "identifier_case: the PIVOT aggregate is a function name",
 		input:    `select a from T pivot (Sum(Amt) for Mon in ('JAN')) P`,
-		expected: `select a from t pivot(Sum(amt) for mon in ('JAN')) p`,
+		expected: `select a from t pivot (Sum(amt) for mon in ('JAN')) p`,
 		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
 	},
 	{
@@ -1896,6 +1896,43 @@ func TestGuard_StripQuotesOnlyAcceptsSafeStrips(t *testing.T) {
 			}
 			if !tc.ok && err == nil {
 				t.Errorf("accepted %q -> %q", tc.input, tc.output)
+			}
+		})
+	}
+}
+
+// TestParenSpacing checks the space before a '(' after a word: none when the
+// word names what the parens belong to -- a function, data type, table
+// function or identifier -- and one when it's a keyword introducing a
+// parenthesized operand.
+func TestParenSpacing(t *testing.T) {
+	flat := RulesConfig{UppercaseKeywords: true, OperatorSpacing: true}
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"EXISTS", `select a from t where exists (select 1 from u)`, "SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u)", flat},
+		{"PRIMARY KEY", `alter table t add constraint pk primary key (id)`, "ALTER TABLE t\n  ADD CONSTRAINT pk PRIMARY KEY (id)", alterRules},
+		{"CLUSTER BY", `alter table t cluster by (a, b)`, "ALTER TABLE t\n  CLUSTER BY (a, b)", alterRules},
+		{"USING", `select a from t join u using (id)`, "SELECT a FROM t JOIN u USING (id)", flat},
+		{"VALUES, and a column list after a table name", `insert into t2 (a) values (1)`, "INSERT INTO t2(a) VALUES (1)", flat},
+		{"SAMPLE", `select a from t sample (10)`, "SELECT a FROM t SAMPLE (10)", flat},
+		{"functions, CAST and data types stay tight",
+			`select sum(a), left(s, 1), cast(a as number(10,2)), my_udf(x), db.sch.fn(y) from t`,
+			"SELECT sum(a), left(s, 1), cast(a AS NUMBER(10, 2)), my_udf(x), db.sch.fn(y) FROM t", flat},
+		{"table functions stay tight; LATERAL before a subquery doesn't",
+			`select * from table(flatten(input => x)) f, lateral split_to_table(t.v, '.') s, lateral (select 1) l`,
+			"SELECT * FROM TABLE(flatten(input => x)) f, LATERAL SPLIT_TO_TABLE(t.v, '.') s, LATERAL (SELECT 1) l", flat},
+		{"IDENTIFIER stays tight", `create temp stage identifier('MyStage')`, "CREATE TEMP STAGE IDENTIFIER('MyStage')", flat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got := FormatSQLWithConfig(tc.input, cfg)
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again := FormatSQLWithConfig(got, cfg); again != got {
+				t.Errorf("not idempotent: %q", again)
 			}
 		})
 	}

@@ -141,9 +141,7 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 		result = applyLeadingCommas(result)
 	}
 	result = indentCreateTableAsBody(result)
-	if rules.AlignClauses {
-		result = formatStatementLayouts(result, rules.LeadingComma)
-	}
+	result = formatRendered(result, rules)
 	if rules.TrailingSemicolon {
 		result = ensureTrailingSemicolon(result)
 	}

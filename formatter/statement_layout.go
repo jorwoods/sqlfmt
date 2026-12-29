@@ -8,7 +8,7 @@ import (
 	"github.com/jorwoods/sqlfmt/parser"
 )
 
-// formatStatementLayouts lays out the ALTER TABLE (#12) and UPDATE (#13)
+// statementLayoutEdits lays out the ALTER TABLE (#12) and UPDATE (#13)
 // statements in sql, which the renderer leaves on one line:
 //
 //	ALTER TABLE orders                    UPDATE orders
@@ -27,8 +27,7 @@ import (
 // come from the grammar (a comma inside coalesce(1, 2) doesn't split), and
 // statements the grammar can't parse are left alone. Only whitespace
 // between tokens changes, and the result is idempotent.
-func formatStatementLayouts(sql string, leadingComma bool) string {
-	stream, tree, syntaxErrors := parseQuietly(sql)
+func statementLayoutEdits(sql string, stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int, leadingComma bool) []whitespaceEdit {
 	var edits []whitespaceEdit
 	forEachTrustedTree(stream, tree, syntaxErrors == 0, func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		var visit func(n antlr.Tree)
@@ -47,6 +46,20 @@ func formatStatementLayouts(sql string, leadingComma bool) string {
 		}
 		visit(tree)
 	})
+	return edits
+}
+
+// formatRendered applies the whitespace-only passes that need a parse of
+// the rendered SQL -- ALTER TABLE / UPDATE layout (under align_clauses) and
+// paren spacing -- from a single parse, since parsing dominates their cost.
+// Their edits touch different gaps (before list items vs before '(').
+func formatRendered(sql string, rules RulesConfig) string {
+	stream, tree, syntaxErrors := parseQuietly(sql)
+	var edits []whitespaceEdit
+	if rules.AlignClauses {
+		edits = append(edits, statementLayoutEdits(sql, stream, tree, syntaxErrors, rules.LeadingComma)...)
+	}
+	edits = append(edits, parenSpacingEdits(sql, stream, tree, syntaxErrors)...)
 	return applyWhitespaceEdits(sql, stream, edits)
 }
 
