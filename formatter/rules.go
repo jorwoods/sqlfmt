@@ -256,6 +256,8 @@ func alignClausesOnly(tokens antlr.TokenStream, cfg *Config) string {
 	newlineOn := cfg != nil && cfg.Rules.NewlineBeforeOn
 	newlineLimit := cfg != nil && cfg.Rules.NewlineBeforeLimit
 	inJoin := false
+	inOn := false // inside an ON condition broken onto its own line
+	betweenAnds := scanBetweenAnds(tokens)
 	joinStarts := map[int]bool{}
 	if cfg != nil && cfg.Rules.NewlineBeforeJoin {
 		joinStarts = scanJoinStarts(tokens)
@@ -314,7 +316,7 @@ func alignClausesOnly(tokens antlr.TokenStream, cfg *Config) string {
 			flushLine()
 			currentClause = ttype
 			currentIndent = clauseIndent[ttype]
-			inJoin = false
+			inJoin, inOn = false, false
 			line = []string{text}
 			continue
 		}
@@ -323,10 +325,10 @@ func alignClausesOnly(tokens antlr.TokenStream, cfg *Config) string {
 			out = append(out, ";")
 			currentIndent = ""
 			currentClause = 0
-			inJoin = false
+			inJoin, inOn = false, false
 			continue
 		}
-		if newlineAndOr && booleanOpTokens[ttype] && wherelikeClauseTypes[currentClause] && atStatementLevel {
+		if newlineAndOr && booleanOpTokens[ttype] && !betweenAnds[i] && (wherelikeClauseTypes[currentClause] || inOn) && atStatementLevel {
 			flushLine()
 			currentIndent = booleanOpIndent[ttype]
 			line = []string{text}
@@ -335,11 +337,12 @@ func alignClausesOnly(tokens antlr.TokenStream, cfg *Config) string {
 		if joinStarts[i] && atStatementLevel {
 			flushLine()
 			currentIndent = "  "
-			inJoin = true
+			inJoin, inOn = true, false
 			line = []string{text}
 			continue
 		}
 		if newlineOn && inJoin && ttype == parser.SnowflakeLexerON && atStatementLevel {
+			inOn = true
 			flushLine()
 			currentIndent = "    "
 			line = []string{text}
@@ -511,6 +514,8 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 	newlineOn := cfg != nil && cfg.Rules.NewlineBeforeOn
 	newlineLimit := cfg != nil && cfg.Rules.NewlineBeforeLimit
 	inJoin := false
+	inOn := false // inside an ON condition broken onto its own line
+	betweenAnds := scanBetweenAnds(tokens)
 	joinStarts := map[int]bool{}
 	if cfg != nil && cfg.Rules.NewlineBeforeJoin {
 		joinStarts = scanJoinStarts(tokens)
@@ -615,7 +620,7 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 			out = append(out, ";")
 			currentIndent = ""
 			currentClause = 0
-			inJoin = false
+			inJoin, inOn = false, false
 			continue
 		}
 		if clauseTokenTypes[ttype] && atStatementLevel {
@@ -657,7 +662,7 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 			   }
 			   currentClause = ttype
 			   currentIndent = clauseIndent[ttype]
-			   inJoin = false
+			   inJoin, inOn = false, false
 			   line = []string{text}
 			   if ttype == parser.SnowflakeLexerSELECT {
 				   inSelect = true
@@ -665,7 +670,7 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 			   }
 			   continue
 		}
-		if newlineAndOr && booleanOpTokens[ttype] && wherelikeClauseTypes[currentClause] && atStatementLevel {
+		if newlineAndOr && booleanOpTokens[ttype] && !betweenAnds[i] && (wherelikeClauseTypes[currentClause] || inOn) && atStatementLevel {
 			if len(line) > 0 {
 				joined := joinTokens(line, operatorSpacingEnabled(cfg))
 				if currentIndent != "" {
@@ -688,11 +693,12 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 				line = nil
 			}
 			currentIndent = "  "
-			inJoin = true
+			inJoin, inOn = true, false
 			line = []string{text}
 			continue
 		}
 		if newlineOn && inJoin && ttype == parser.SnowflakeLexerON && atStatementLevel {
+			inOn = true
 			if len(line) > 0 {
 				joined := joinTokens(line, operatorSpacingEnabled(cfg))
 				if currentIndent != "" {
@@ -715,7 +721,7 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 				line = nil
 			}
 			currentIndent = " "
-			inJoin = false
+			inJoin, inOn = false, false
 			line = []string{text}
 			continue
 		}
@@ -902,6 +908,8 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 	var scopeStack []bool
 	currentClause := 0
 	inJoin := false
+	inOn := false // inside an ON condition broken onto its own line
+	betweenAnds := scanBetweenAnds(tokens)
 	afterSetOp := false
 	var out strings.Builder
 	prev := ""
@@ -924,7 +932,7 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 		atStatementLevel := len(scopeStack) == 0 || scopeStack[len(scopeStack)-1]
 		if clauseTokenTypes[ttype] && atStatementLevel {
 			currentClause = ttype
-			inJoin = false
+			inJoin, inOn = false, false
 		}
 		// Semicolons always go on their own line.
 		if text == ";" {
@@ -938,7 +946,7 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 			prev = "\n"
 			prevTtype = ttype
 			currentClause = 0
-			inJoin = false
+			inJoin, inOn = false, false
 			afterSetOp = false
 			continue
 		}
@@ -972,7 +980,7 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 				out.WriteString("\n")
 			}
 			prev = "\n"
-			inJoin = true
+			inJoin, inOn = true, false
 		}
 		// LIMIT / OFFSET on their own line.
 		if newlineLimit && (ttype == parser.SnowflakeLexerLIMIT || ttype == parser.SnowflakeLexerOFFSET) && atStatementLevel {
@@ -1002,6 +1010,7 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 		}
 		// ON on its own line inside a JOIN clause.
 		if newlineOn && inJoin && ttype == parser.SnowflakeLexerON && atStatementLevel {
+			inOn = true
 			if prev != "" && prev != "\n" {
 				out.WriteString("\n")
 			}
@@ -1010,8 +1019,8 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 			prevTtype = ttype
 			continue
 		}
-		// AND/OR on their own line inside WHERE/HAVING/QUALIFY.
-		if newlineAndOr && booleanOpTokens[ttype] && wherelikeClauseTypes[currentClause] && atStatementLevel {
+		// AND/OR on their own line inside WHERE/HAVING/QUALIFY, or an ON on its own line.
+		if newlineAndOr && booleanOpTokens[ttype] && !betweenAnds[i] && (wherelikeClauseTypes[currentClause] || inOn) && atStatementLevel {
 			if prev != "" {
 				out.WriteString("\n")
 			}
@@ -1257,6 +1266,36 @@ func normalizeBooleans(tokens antlr.TokenStream) {
 // scanJoinStarts returns a set of stream indices where a JOIN clause begins.
 // For qualified joins (LEFT JOIN, INNER JOIN, etc.) the index points to the
 // qualifier; for bare JOIN it points to the JOIN token itself.
+// scanBetweenAnds returns the stream indices of AND tokens that belong to a
+// BETWEEN (`x BETWEEN 1 AND 2`), which must not be broken onto a new line
+// like an AND joining two conditions: the first AND after each BETWEEN at
+// the same parenthesis depth.
+func scanBetweenAnds(tokens antlr.TokenStream) map[int]bool {
+	ands := map[int]bool{}
+	depth := 0
+	var pending []int // paren depths of BETWEENs still waiting for their AND
+	for i := 0; i < tokens.Size(); i++ {
+		tok := tokens.Get(i)
+		if tok.GetChannel() != antlr.TokenDefaultChannel {
+			continue
+		}
+		switch tok.GetTokenType() {
+		case parser.SnowflakeLexerLR_BRACKET:
+			depth++
+		case parser.SnowflakeLexerRR_BRACKET:
+			depth--
+		case parser.SnowflakeLexerBETWEEN:
+			pending = append(pending, depth)
+		case parser.SnowflakeLexerAND:
+			if n := len(pending); n > 0 && pending[n-1] == depth {
+				ands[i] = true
+				pending = pending[:n-1]
+			}
+		}
+	}
+	return ands
+}
+
 func scanJoinStarts(tokens antlr.TokenStream) map[int]bool {
 	starts := map[int]bool{}
 	for i := 0; i < tokens.Size(); i++ {

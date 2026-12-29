@@ -51,11 +51,14 @@ type Config struct {
 // config uses, and the value of any rule a config file doesn't set.
 func DefaultRules() RulesConfig {
 	return RulesConfig{
-		UppercaseKeywords: true,
-		AlignClauses:      true,
-		StripQuotes:       true,
-		FormatSelectList:  true,
-		OperatorSpacing:   true,
+		UppercaseKeywords:  true,
+		AlignClauses:       true,
+		StripQuotes:        true,
+		FormatSelectList:   true,
+		OperatorSpacing:    true,
+		NewlineBeforeJoin:  true,
+		NewlineBeforeOn:    true,
+		NewlineBeforeAndOr: true,
 	}
 }
 

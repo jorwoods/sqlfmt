@@ -37,9 +37,9 @@ Configs are never merged with each other: the first file found is used, and any 
 | Normalize Boolean              | `normalize_boolean`                | `false` | Normalize boolean literals to a consistent case (e.g. `TRUE`/`FALSE`) |
 | Operator Spacing               | `operator_spacing`                 | `true`  | Ensure spaces around operators; `false` enables compact mode (`a=b`). Path/cast operators and subscripts are always tight (`v:k`, `x::int`, `arr[0]`) |
 | Blank Lines Between Statements | `blank_lines_between_statements`   | `false` | Insert a blank line between SQL statements                           |
-| Newline Before AND/OR          | `newline_before_and_or`            | `false` | Place AND/OR at the start of a new line in WHERE/HAVING clauses      |
-| Newline Before JOIN            | `newline_before_join`              | `false` | Place each JOIN clause on a new line                                 |
-| Newline Before ON              | `newline_before_on`                | `false` | Place the ON condition of a JOIN on a new line                       |
+| Newline Before AND/OR          | `newline_before_and_or`            | `true`  | Place AND/OR at the start of a new line in WHERE/HAVING/QUALIFY clauses, and in a JOIN's ON condition when the ON is on its own line. AND/OR inside parentheses, and the AND of `BETWEEN ... AND`, stay inline |
+| Newline Before JOIN            | `newline_before_join`              | `true`  | Place each JOIN clause on a new line                                 |
+| Newline Before ON              | `newline_before_on`                | `true`  | Place the ON condition of a JOIN on a new line                       |
 | Indent CASE WHEN               | `indent_case_when`                 | `false` | Place WHEN, ELSE, and END each on their own indented line in CASE expressions |
 | Leading Comma                  | `leading_comma`                    | `false` | Place commas at the start of each item line rather than the end of the previous line |
 | Normalize NULL Comparison      | `normalize_null_comparison`        | `false` | Rewrite `= NULL` to `IS NULL` and `!= NULL` / `<> NULL` to `IS NOT NULL`            |

@@ -680,6 +680,48 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{UppercaseKeywords: true, AlignClauses: true, NewlineBeforeAndOr: true, OperatorSpacing: true, InlineOverride: true},
 	},
 	{
+		name:     "newline_before_and_or: AND/OR in a JOIN's ON condition break under the ON",
+		input:    `select o.id from orders o join customers c on o.cust_id = c.id and o.region = c.region left join regions r on r.id = c.region or r.id = 0 where o.total > 10 and c.vip = 1`,
+		expected: "SELECT o.id\n  FROM orders AS o\n  JOIN customers AS c\n    ON o.cust_id = c.id\n   AND o.region = c.region\n  LEFT JOIN regions AS r\n    ON r.id = c.region\n    OR r.id = 0\n WHERE o.total > 10\n   AND c.vip = 1",
+		rules:    joinRules,
+	},
+	{
+		name:     "newline_before_and_or: AND/OR in a JOIN's ON condition break under the ON (aligned select list)",
+		input:    `select o.id from orders o join customers c on o.cust_id = c.id and o.region = c.region where o.total > 10`,
+		expected: "SELECT o.id\n  FROM orders AS o\n  JOIN customers AS c\n    ON o.cust_id = c.id\n   AND o.region = c.region\n WHERE o.total > 10",
+		rules:    withSelectList(joinRules),
+	},
+	{
+		name:     "newline_before_and_or: an ON condition in parentheses stays on one line",
+		input:    `select a from t join u on (t.id = u.id and t.x = u.x)`,
+		expected: "SELECT a\n  FROM t\n  JOIN u\n    ON (t.id = u.id AND t.x = u.x)",
+		rules:    joinRules,
+	},
+	{
+		name:     "newline_before_and_or: the AND of BETWEEN doesn't break in WHERE",
+		input:    `select a from t where x between 1 and 2 and y = 3`,
+		expected: "select a\n  from t\n where x between 1 and 2\n   and y = 3",
+		rules:    RulesConfig{AlignClauses: true, OperatorSpacing: true, NewlineBeforeAndOr: true},
+	},
+	{
+		name:     "newline_before_and_or: the AND of BETWEEN doesn't break in ON",
+		input:    `select a from t join u on u.d between t.s and t.e and u.id = t.id`,
+		expected: "select a\n  from t\n  join u\n    on u.d between t.s and t.e\n   and u.id = t.id",
+		rules:    RulesConfig{AlignClauses: true, OperatorSpacing: true, NewlineBeforeJoin: true, NewlineBeforeOn: true, NewlineBeforeAndOr: true},
+	},
+	{
+		name:     "newline_before_and_or: ON's ANDs stay inline when ON isn't on its own line",
+		input:    `select a from t join u on t.id = u.id and t.x = u.x where b = 1 and c = 2`,
+		expected: "select a\n  from t\n  join u on t.id = u.id and t.x = u.x\n where b = 1\n   and c = 2",
+		rules:    RulesConfig{AlignClauses: true, OperatorSpacing: true, NewlineBeforeJoin: true, NewlineBeforeAndOr: true},
+	},
+	{
+		name:     "newline_before_and_or: ON's ANDs break in the single-line renderer too",
+		input:    `select a from t join u on t.id = u.id and t.x = u.x where b = 1 and c = 2`,
+		expected: "select a from t\njoin u\n    on t.id = u.id\n   and t.x = u.x where b = 1\n   and c = 2",
+		rules:    RulesConfig{OperatorSpacing: true, NewlineBeforeJoin: true, NewlineBeforeOn: true, NewlineBeforeAndOr: true},
+	},
+	{
 		name:     "remove_redundant_parens: preserves precedence-changing parens",
 		input:    `select id from users where (a = 1 or b = 2) and c = 3`,
 		expected: "SELECT id FROM users WHERE (a = 1 OR b = 2) AND c = 3",
@@ -1101,4 +1143,26 @@ func TestStripQuotes_OnlyWhenSafe(t *testing.T) {
 			t.Errorf("got %q, want %q", got, input)
 		}
 	})
+}
+
+// joinRules are the aligned-clause rules with the JOIN/ON/AND newline rules on.
+var joinRules = RulesConfig{UppercaseKeywords: true, AlignClauses: true, OperatorSpacing: true, RequireExplicitAS: true, NewlineBeforeJoin: true, NewlineBeforeOn: true, NewlineBeforeAndOr: true}
+
+func withSelectList(r RulesConfig) RulesConfig {
+	r.FormatSelectList = true
+	return r
+}
+
+// TestDefaultRules_JoinNewlinesOn checks that JOIN, ON and AND/OR break onto
+// their own lines by default (#11).
+func TestDefaultRules_JoinNewlinesOn(t *testing.T) {
+	d := DefaultRules()
+	if !d.NewlineBeforeJoin || !d.NewlineBeforeOn || !d.NewlineBeforeAndOr {
+		t.Errorf("want newline_before_join, newline_before_on and newline_before_and_or on by default, got %+v", d)
+	}
+	got := FormatSQLWithConfig(`select a from t join u on t.id = u.id and t.x = u.x where b = 1 and c = 2`, nil)
+	want := "SELECT a\n  FROM t\n  JOIN u\n    ON t.id = u.id\n   AND t.x = u.x\n WHERE b = 1\n   AND c = 2"
+	if got != want {
+		t.Errorf("formatting with no config\n--- got:\n%s\n--- want:\n%s", got, want)
+	}
 }
