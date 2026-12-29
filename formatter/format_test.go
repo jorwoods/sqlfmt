@@ -854,6 +854,12 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{OperatorSpacing: true, AlignClauses: true},
 	},
 	{
+		name:     "operator_spacing: positional column references stay tight",
+		input:    `select $1, t.$2 from t`,
+		expected: "select $1, t.$2 from t",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
 		name:     "require_explicit_as: CTAS after another statement gets no AS between DDL keywords",
 		input:    `select 1; create or replace temporary table foo as select id from t`,
 		expected: "SELECT 1\n;\n\nCREATE OR REPLACE TEMPORARY TABLE foo AS\n  SELECT id\n    FROM t",
@@ -896,8 +902,10 @@ func TestFormatSQL(t *testing.T) {
 
 // requireExplicitASCorpus is a broad sample of Snowflake syntax, each listing
 // the implicit aliases it contains (each alias word must appear exactly once in
-// the query). Enabling require_explicit_as must insert AS before exactly those
-// aliases and change nothing else.
+// the query). Every input must parse cleanly -- an unparseable statement is
+// left untouched, so a case without aliases would pass vacuously. Enabling
+// require_explicit_as must insert AS before exactly those aliases and change
+// nothing else.
 var requireExplicitASCorpus = []struct {
 	input   string
 	aliases []string
@@ -947,6 +955,9 @@ var requireExplicitASCorpus = []struct {
 	{`select a from t1 right join t2 on t1.id = t2.id`, nil},
 	{`select a from t1 lx left join t2 rx on lx.id = rx.id`, []string{"lx", "rx"}},
 	{`select left(s, 2) l2, right(s, 1) r1 from t`, []string{"l2", "r1"}},
+	// LEFT/RIGHT are only barred as FROM-clause table names/aliases, not columns
+	{`select t.left lv, t.right rv from t`, []string{"lv", "rv"}},
+	{`create table kw (left int, right int)`, nil},
 	// table functions, sampling, pivots
 	{`select f.value fval from t, lateral flatten(input => t.arr) f`, []string{"fval", "f"}},
 	{`select seq4() sq4 from table(generator(rowcount => 10)) g`, []string{"sq4", "g"}},
@@ -968,17 +979,19 @@ var requireExplicitASCorpus = []struct {
 	{`select {'k': 1}, [1, 2], arr[0] from t`, nil},
 	{`select {'k': v} obj from t`, []string{"obj"}},
 	{`select 1; select x::int xi from t`, []string{"xi"}},
-	// a statement the grammar can't parse doesn't stop AS in the next one
-	{`select extract(year from d) yr from t; select a ca from t`, []string{"ca"}},
+	// constructs added by the grammar upgrade
+	{`select extract(year from d) yr, date_part(month from d) mo2 from t`, []string{"yr", "mo2"}},
+	{`select a from t1 asof join t2 match_condition(t1.ts >= t2.ts) on t1.id = t2.id`, nil},
+	{`select a from t1 left directed join t2 on t1.id = t2.id`, nil},
+	{`select transform(arr, x -> x + 1) tr from t`, []string{"tr"}},
 }
 
 // requireExplicitASUnparseable is valid Snowflake the grammar can't parse
-// yet (no EXTRACT, window frames or bind variables). require_explicit_as
+// yet (no window frames or bind variables). require_explicit_as
 // must leave these statements untouched rather than guess at aliases from
 // an error-recovered parse tree. Move a case to requireExplicitASCorpus
 // once the grammar supports it.
 var requireExplicitASUnparseable = []string{
-	`select extract(year from d) yr from t`,
 	`select sum(a) over (order by b rows between unbounded preceding and current row) running from t`,
 	`select {'k': :v} obj from t`,
 	`select * from t tx where x = :v`,
@@ -990,6 +1003,9 @@ var requireExplicitASUnparseable = []string{
 func TestRequireExplicitAS_Corpus(t *testing.T) {
 	for _, tc := range requireExplicitASCorpus {
 		t.Run(tc.input, func(t *testing.T) {
+			if _, _, syntaxErrors := lexAndParse(tc.input); syntaxErrors > 0 {
+				t.Fatalf("corpus input must parse cleanly, got %d syntax error(s); move it to requireExplicitASUnparseable", syntaxErrors)
+			}
 			want := FormatSQLWithConfig(tc.input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
 			for _, alias := range tc.aliases {
 				re := regexp.MustCompile(`(^|\s)` + regexp.QuoteMeta(alias) + `($|[\s,;)])`)
@@ -1005,6 +1021,18 @@ func TestRequireExplicitAS_Corpus(t *testing.T) {
 				t.Errorf("unexpected format output\n--- got:\n%s\n--- want:\n%s", got, want)
 			}
 		})
+	}
+}
+
+// TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements checks that a
+// statement the grammar can't parse doesn't keep AS out of the next one.
+func TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements(t *testing.T) {
+	input := `select sum(a) over (order by b rows between unbounded preceding and current row) r from t; select a ca from t`
+	without := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
+	want := strings.Replace(without, " ca ", " AS ca ", 1)
+	got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
+	if want == without || got != want {
+		t.Errorf("unexpected format output\n--- got:\n%s\n--- want:\n%s", got, want)
 	}
 }
 
