@@ -306,12 +306,42 @@ func alignClausesOnly(tokens antlr.TokenStream, cfg *Config) string {
 	return strings.Join(out, "\n")
 }
 
+// selectListLines renders a SELECT list: on one line when it has 3 items
+// or fewer, otherwise one item per line aligned under the first. A trailing
+// comma (`select a, b,`, which Snowflake allows) stays after the last item.
+func selectListLines(selectIndent, itemIndent, selectWord string, items []string, trailingComma, operatorSpacing bool) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	last := ""
+	if trailingComma {
+		last = ","
+	}
+	if len(items) <= 3 {
+		return []string{selectIndent + selectWord + " " + strings.Join(items, ", ") + last}
+	}
+	lines := make([]string, len(items))
+	for j, item := range items {
+		comma := ","
+		if j == len(items)-1 {
+			comma = last
+		}
+		if j == 0 {
+			lines[j] = selectIndent + joinTokens([]string{selectWord, item + comma}, operatorSpacing)
+		} else {
+			lines[j] = itemIndent + item + comma
+		}
+	}
+	return lines
+}
+
 // formatSelectListOnly formats only the SELECT list (if >3 items), leaves clauses unaligned
 func formatSelectListOnly(tokens antlr.TokenStream, cfg *Config) string {
 	// If only select list formatting is enabled, do not align clauses, just format select list if >3 items
 	// Always use the mutated token stream for output, so uppercasing and quote stripping are reflected
 	var out []string
 	var selectIdents []string
+	trailingComma := false // the select list ended with a comma, as Snowflake allows
 	var itemTokens []string
 	var itemParenDepth int
 	var inSelect bool
@@ -341,21 +371,8 @@ func formatSelectListOnly(tokens antlr.TokenStream, cfg *Config) string {
 		if ttype == parser.SnowflakeLexerSEMI {
 			flushItem()
 			if inSelect {
-				if len(selectIdents) > 3 {
-					for j, ident := range selectIdents {
-						comma := ","
-						if j == len(selectIdents)-1 {
-							comma = ""
-						}
-						if j == 0 {
-							out = append(out, selectIndent+joinTokens([]string{selectWord, ident + comma}, operatorSpacingEnabled(cfg)))
-						} else {
-							out = append(out, itemIndent+ident+comma)
-						}
-					}
-				} else if len(selectIdents) > 0 {
-					out = append(out, selectIndent+selectWord+" "+strings.Join(selectIdents, ", "))
-				}
+				out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+				trailingComma = false
 				selectIdents = nil
 				inSelect = false
 			} else if len(afterSelect) > 0 {
@@ -368,6 +385,12 @@ func formatSelectListOnly(tokens antlr.TokenStream, cfg *Config) string {
 			continue
 		}
 		if ttype == parser.SnowflakeLexerSELECT {
+			// Text before the SELECT (CREATE VIEW v AS) comes first; without
+			// this it was emitted after the select list, reordering the SQL.
+			if !inSelect && len(afterSelect) > 0 {
+				out = append(out, joinTokens(afterSelect, operatorSpacingEnabled(cfg)))
+				afterSelect = nil
+			}
 			inSelect = true
 			selectWord = text
 			continue
@@ -375,42 +398,32 @@ func formatSelectListOnly(tokens antlr.TokenStream, cfg *Config) string {
 		if inSelect {
 			if ttype == parser.SnowflakeLexerLR_BRACKET {
 				itemParenDepth++
+				trailingComma = false
 				itemTokens = append(itemTokens, text)
 				continue
 			}
 			if ttype == parser.SnowflakeLexerRR_BRACKET {
 				itemParenDepth--
+				trailingComma = false
 				itemTokens = append(itemTokens, text)
 				continue
 			}
 			if text == "," && itemParenDepth == 0 {
 				flushItem()
+				trailingComma = true // until another item token follows
 				continue
 			}
 			if clauseTokenTypes[ttype] && ttype != parser.SnowflakeLexerSELECT && itemParenDepth == 0 {
 				// End of select list
 				flushItem()
-				if len(selectIdents) > 3 {
-					for j, ident := range selectIdents {
-						comma := ","
-						if j == len(selectIdents)-1 {
-							comma = ""
-						}
-						if j == 0 {
-							out = append(out, selectIndent+joinTokens([]string{selectWord, ident + comma}, operatorSpacingEnabled(cfg)))
-						} else {
-							out = append(out, itemIndent+ident+comma)
-						}
-					}
-				   } else if len(selectIdents) > 0 {
-					   // Join identifiers with commas for single-line SELECT
-					   out = append(out, selectIndent+selectWord+" "+strings.Join(selectIdents, ", "))
-				   }
+				out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+				trailingComma = false
 				selectIdents = nil
 				inSelect = false
 				afterSelect = append(afterSelect, text)
 				continue
 			}
+			trailingComma = false
 			itemTokens = append(itemTokens, text)
 			continue
 		}
@@ -420,22 +433,8 @@ func formatSelectListOnly(tokens antlr.TokenStream, cfg *Config) string {
 	}
 	flushItem()
 	if inSelect && len(selectIdents) > 0 {
-		if len(selectIdents) > 3 {
-			for j, ident := range selectIdents {
-				comma := ","
-				if j == len(selectIdents)-1 {
-					comma = ""
-				}
-				if j == 0 {
-					out = append(out, selectIndent+joinTokens([]string{selectWord, ident + comma}, operatorSpacingEnabled(cfg)))
-				} else {
-					out = append(out, itemIndent+ident+comma)
-				}
-			}
-		   } else {
-			   // Join identifiers with commas for single-line SELECT
-			   out = append(out, selectIndent+selectWord+" "+strings.Join(selectIdents, ", "))
-		   }
+		out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+		trailingComma = false
 	}
 	   if len(afterSelect) > 0 {
 		   // Only add the clause line if it is not SELECT (to avoid duplicate SELECT)
@@ -476,6 +475,7 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 	}
 	var inSelect bool
 	var selectIdents []string
+	trailingComma := false // the select list ended with a comma, as Snowflake allows
 	var itemTokens []string
 	var itemParenDepth int
 	var lastClauseText string
@@ -531,21 +531,8 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 				if selectWord == "" {
 					selectWord = "SELECT"
 				}
-				if len(selectIdents) > 3 {
-					for j, ident := range selectIdents {
-						comma := ","
-						if j == len(selectIdents)-1 {
-							comma = ""
-						}
-						if j == 0 {
-							out = append(out, selectIndent+joinTokens([]string{selectWord, ident + comma}, operatorSpacingEnabled(cfg)))
-						} else {
-							out = append(out, itemIndent+ident+comma)
-						}
-					}
-				} else {
-					out = append(out, selectIndent+selectWord+" "+strings.Join(selectIdents, ", "))
-				}
+				out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+				trailingComma = false
 				selectIdents = nil
 				inSelect = false
 			}
@@ -572,22 +559,8 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 				if selectWord == "" {
 					selectWord = "SELECT"
 				}
-				if len(selectIdents) > 3 {
-					for j, ident := range selectIdents {
-						comma := ","
-						if j == len(selectIdents)-1 {
-							comma = ""
-						}
-						if j == 0 {
-							out = append(out, selectIndent+joinTokens([]string{selectWord, ident + comma}, operatorSpacingEnabled(cfg)))
-						} else {
-							out = append(out, itemIndent+ident+comma)
-						}
-					}
-				   } else if len(selectIdents) > 0 {
-					   // Join identifiers with commas for single-line SELECT
-					   out = append(out, selectIndent+selectWord+" "+strings.Join(selectIdents, ", "))
-				   }
+				out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+				trailingComma = false
 				selectIdents = nil
 				inSelect = false
 			}
@@ -670,18 +643,22 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 		if inSelect {
 			if ttype == parser.SnowflakeLexerLR_BRACKET {
 				itemParenDepth++
+				trailingComma = false
 				itemTokens = append(itemTokens, text)
 				continue
 			}
 			if ttype == parser.SnowflakeLexerRR_BRACKET {
 				itemParenDepth--
+				trailingComma = false
 				itemTokens = append(itemTokens, text)
 				continue
 			}
 			if text == "," && itemParenDepth == 0 {
 				flushItem()
+				trailingComma = true // until another item token follows
 				continue
 			}
+			trailingComma = false
 			itemTokens = append(itemTokens, text)
 			continue
 		}
@@ -697,26 +674,13 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 		if selectWord == "" {
 			selectWord = "SELECT"
 		}
-		if len(selectIdents) > 3 {
-			for j, ident := range selectIdents {
-				comma := ","
-				if j == len(selectIdents)-1 {
-					comma = ""
-				}
-				if j == 0 {
-					out = append(out, selectIndent+joinTokens([]string{selectWord, ident + comma}, operatorSpacingEnabled(cfg)))
-				} else {
-					out = append(out, itemIndent+ident+comma)
-				}
-			}
-		   } else if len(selectIdents) > 0 {
-			   // Join identifiers with commas for single-line SELECT
-			   out = append(out, selectIndent+selectWord+" "+strings.Join(selectIdents, ", "))
-		   }
+		out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+		trailingComma = false
 		selectIdents = nil
 		inSelect = false
 	}
-	if len(line) > 0 {
+	// A lone SELECT left in line was already written with its select list.
+	if len(line) > 0 && !(currentIndent == clauseIndent[parser.SnowflakeLexerSELECT] && len(line) == 1 && strings.ToUpper(line[0]) == "SELECT") {
 		joined := joinTokens(line, operatorSpacingEnabled(cfg))
 		if currentIndent != "" {
 			joined = currentIndent + joined
