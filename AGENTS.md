@@ -6,6 +6,7 @@
 - **cmd/root.go**: Cobra CLI setup. Handles file input/output and invokes the formatter.
 - **formatter/**: Core formatting logic and configuration.
   - `format.go`, `rules.go`, `alias_as.go`: Formatting rules and orchestration (`alias_as.go` is `require_explicit_as`, driven by the parse tree).
+  - `alter_table.go`: ALTER TABLE layout under `align_clauses` (#12); finds statements and column-list items from the parse tree of the rendered output.
   - `keyword_case.go`: `uppercase_keywords`; keywords are token types whose lexer rule is a literal word (from the generated lexer's literal names), excluding `id_` names and function names.
   - `identifier_case.go`: The `identifier_case` rule; finds identifiers from the parse tree (`id_` nodes that aren't function names).
   - `parse_scope.go`: `forEachTrustedTree`, which gives tree-driven rules a parse tree they can trust — the whole input's if it parsed cleanly, otherwise each statement re-parsed on its own, skipping ones that don't parse.

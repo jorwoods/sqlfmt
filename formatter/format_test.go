@@ -1611,3 +1611,58 @@ func TestUppercaseKeywords_GrammarDriven(t *testing.T) {
 		})
 	}
 }
+
+// alterRules are the default-config renderer rules.
+var alterRules = RulesConfig{UppercaseKeywords: true, AlignClauses: true, FormatSelectList: true, OperatorSpacing: true}
+
+// TestAlterTableLayout checks #12's layout: the action after ALTER TABLE
+// name goes on its own line, and each further column in an ADD, DROP or
+// ALTER list is aligned under the first.
+func TestAlterTableLayout(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"ADD several columns",
+			`alter table orders add column discount number(10,2), note varchar(100) default 'n/a' not null`,
+			"ALTER TABLE orders\n  ADD COLUMN discount NUMBER(10, 2),\n             note VARCHAR(100) DEFAULT 'n/a' NOT NULL"},
+		{"ADD one column, no COLUMN keyword",
+			`alter table orders add discount number(10,2)`,
+			"ALTER TABLE orders\n  ADD discount NUMBER(10, 2)"},
+		{"a comma inside a DEFAULT expression doesn't split",
+			`alter table orders add column a int default coalesce(1, 2), b int`,
+			"ALTER TABLE orders\n  ADD COLUMN a INT DEFAULT coalesce(1, 2),\n             b INT"},
+		{"DROP several columns",
+			`alter table orders drop column note, discount`,
+			"ALTER TABLE orders\n  DROP COLUMN note,\n              discount"},
+		{"ALTER COLUMN several clauses",
+			`alter table orders alter column total set data type number(12,2), note drop not null`,
+			"ALTER TABLE orders\n  ALTER COLUMN total SET DATA TYPE NUMBER(12, 2),\n               note DROP NOT NULL"},
+		{"RENAME COLUMN",
+			`alter table orders rename column note to remark`,
+			"ALTER TABLE orders\n  RENAME COLUMN note TO remark"},
+		{"RENAME TO",
+			`alter table orders rename to orders_v2`,
+			"ALTER TABLE orders\n  RENAME TO orders_v2"},
+		{"IF EXISTS",
+			`alter table if exists orders drop column note`,
+			"ALTER TABLE IF EXISTS orders\n  DROP COLUMN note"},
+		{"several statements",
+			`alter table a add x int; alter table b drop column y`,
+			"ALTER TABLE a\n  ADD x INT\n;\nALTER TABLE b\n  DROP COLUMN y"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: alterRules}
+			got := FormatSQLWithConfig(tc.input, cfg)
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again := FormatSQLWithConfig(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+	t.Run("align_clauses off leaves ALTER TABLE on one line", func(t *testing.T) {
+		got := FormatSQLWithConfig(`alter table orders add column a int, b int`, &Config{Rules: RulesConfig{UppercaseKeywords: true, OperatorSpacing: true}})
+		if want := "ALTER TABLE orders ADD COLUMN a INT, b INT"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
