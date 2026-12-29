@@ -25,17 +25,32 @@ func Format(input string, cfg *Config) (string, error) {
 		return "", fmt.Errorf("refusing to format: input can't be fully tokenized: %w", err)
 	}
 	out := FormatSQLWithConfig(input, cfg)
-	outTokens, outComments, err := lexForGuard(out, rules)
-	if err != nil {
-		return "", fmt.Errorf("refusing to format: formatted output can't be tokenized: %w", err)
-	}
-	if err := compareGuardItems(normalizeGuardTokens(inTokens, rules), normalizeGuardTokens(outTokens, rules), ""); err != nil {
-		return "", fmt.Errorf("refusing to format: %w", err)
-	}
-	if err := compareGuardItems(inComments, outComments, "comment "); err != nil {
+	if err := compareFormatted(inTokens, inComments, out, rules); err != nil {
 		return "", fmt.Errorf("refusing to format: %w", err)
 	}
 	return out, nil
+}
+
+// checkFormatted reports whether output is input formatted under rules,
+// changed only in the ways the rules intend; Format refuses otherwise.
+func checkFormatted(input, output string, rules RulesConfig) error {
+	inTokens, inComments, err := lexForGuard(input, rules)
+	if err != nil {
+		return fmt.Errorf("input can't be fully tokenized: %w", err)
+	}
+	return compareFormatted(inTokens, inComments, output, rules)
+}
+
+// compareFormatted compares the input's tokens and comments with output's.
+func compareFormatted(inTokens, inComments []guardItem, output string, rules RulesConfig) error {
+	outTokens, outComments, err := lexForGuard(output, rules)
+	if err != nil {
+		return fmt.Errorf("formatted output can't be tokenized: %w", err)
+	}
+	if err := compareGuardItems(normalizeGuardTokens(inTokens, rules), normalizeGuardTokens(outTokens, rules), ""); err != nil {
+		return err
+	}
+	return compareGuardItems(inComments, outComments, "comment ")
 }
 
 // guardItem is one token or comment, with the key it's compared by.
@@ -59,7 +74,7 @@ var commentTokenTypes = map[int]bool{
 // (every casing rule only changes the case of unquoted text), except string
 // literals and quoted identifiers, which are case-sensitive; with
 // strip_quotes, a quoted identifier is keyed like the unquoted one it
-// becomes. Comments are keyed with trailing whitespace trimmed from each
+// becomes only when the strip is safe (see guardTokenKey). Comments are keyed with trailing whitespace trimmed from each
 // line, for strip_trailing_whitespace.
 func lexForGuard(sql string, rules RulesConfig) (tokens, comments []guardItem, err error) {
 	errs := &firstLexerError{DefaultErrorListener: antlr.NewDefaultErrorListener()}
@@ -94,8 +109,11 @@ func guardTokenKey(item guardItem, rules RulesConfig) string {
 	case parser.SnowflakeLexerSTRING:
 		return item.text
 	case parser.SnowflakeLexerDOUBLE_QUOTE_ID, parser.SnowflakeLexerDOUBLE_QUOTE_BLANK:
-		if rules.StripQuotes {
-			return strings.ToUpper(item.text[1 : len(item.text)-1])
+		// With strip_quotes, a quoted name may match the bare name it becomes
+		// only when that strip is safe -- the same test the rule uses -- so
+		// an unsafe strip ("id" -> id, "SELECT" -> SELECT) is a mismatch.
+		if inner := item.text[1 : len(item.text)-1]; rules.StripQuotes && isSafeBareIdentifier(inner) {
+			return inner
 		}
 		return item.text
 	}
