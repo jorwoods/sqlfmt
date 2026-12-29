@@ -842,6 +842,18 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{OperatorSpacing: true},
 	},
 	{
+		name:     "operator_spacing: subscripts are tight and array literals unpadded",
+		input:    `select arr [ 0 ], v [ 'k' ], m[0] [1], f(x) [0], a[0]::int, [ 1, 2 ] from t where b = [1]`,
+		expected: "select arr[0], v['k'], m[0][1], f(x)[0], a[0]::int, [1, 2] from t where b = [1]",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
+		name:     "operator_spacing: subscripts are tight and array literals unpadded (aligned)",
+		input:    `select arr [ 0 ], v [ 'k' ], m[0] [1], f(x) [0], a[0]::int, [ 1, 2 ] from t where b = [1]`,
+		expected: "select arr[0], v['k'], m[0][1], f(x)[0], a[0]::int, [1, 2]\n  from t\n where b = [1]",
+		rules:    RulesConfig{OperatorSpacing: true, AlignClauses: true},
+	},
+	{
 		name:     "require_explicit_as: CTAS after another statement gets no AS between DDL keywords",
 		input:    `select 1; create or replace temporary table foo as select id from t`,
 		expected: "SELECT 1\n;\n\nCREATE OR REPLACE TEMPORARY TABLE foo AS\n  SELECT id\n    FROM t",

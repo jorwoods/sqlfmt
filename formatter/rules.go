@@ -770,6 +770,15 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 				}
 			} else if isPathOrCastOperator(prev) {
 				// no space after a path/cast operator or bind-variable prefix
+			} else if prev == "[" || strings.HasPrefix(text, "]") {
+				// no padding inside brackets, e.g. [1, 2], arr[0] (the prefix
+				// check also covers "] AS" and a glued "],")
+			} else if text == "[" {
+				// a subscript is tight to its operand (arr[0]); an array
+				// literal is spaced like any value (select [1, 2])
+				if isValuePosition(prev) {
+					out.WriteString(" ")
+				}
 			} else if prevIsUnarySign {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
@@ -996,6 +1005,14 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 				}
 			} else if isPathOrCastOperator(prev) {
 				// no space after a path/cast operator or bind-variable prefix
+			} else if prev == "[" || strings.HasPrefix(text, "]") {
+				// no padding inside brackets, e.g. [1, 2], arr[0] (the prefix
+				// check also covers "] AS" and a glued "],")
+			} else if text == "[" {
+				// see joinTokens: tight as a subscript, spaced as a literal
+				if isValuePositionType(prev, prevTtype) {
+					out.WriteString(" ")
+				}
 			} else if prevIsUnarySign {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {

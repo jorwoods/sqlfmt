@@ -26,7 +26,7 @@ You can enable or disable individual formatting rules via `sqlfmt.yaml`:
 | Strip Trailing Whitespace      | `strip_trailing_whitespace`        | Remove trailing spaces and tabs from each line of output             |
 | Normalize Not Equal            | `normalize_not_equal`              | Rewrite `<>` to `!=`                                                 |
 | Normalize Boolean              | `normalize_boolean`                | Normalize boolean literals to a consistent case (e.g. `TRUE`/`FALSE`) |
-| Operator Spacing               | `operator_spacing`                 | Ensure spaces around operators; `false` enables compact mode (`a=b`). |
+| Operator Spacing               | `operator_spacing`                 | Ensure spaces around operators; `false` enables compact mode (`a=b`). Path/cast operators and subscripts are always tight (`v:k`, `x::int`, `arr[0]`) |
 | Blank Lines Between Statements | `blank_lines_between_statements`   | Insert a blank line between SQL statements                           |
 | Newline Before AND/OR          | `newline_before_and_or`            | Place AND/OR at the start of a new line in WHERE/HAVING clauses      |
 | Newline Before JOIN            | `newline_before_join`              | Place each JOIN clause on a new line                                 |
