@@ -1359,8 +1359,13 @@ func TestStripQuotes_OnlyWhenSafe(t *testing.T) {
 		t.Run(tc.quoted, func(t *testing.T) {
 			input := "select " + tc.quoted + " from t"
 			want := "select " + tc.want + " from t"
-			if got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{StripQuotes: true}}); got != want {
+			cfg := &Config{Rules: RulesConfig{StripQuotes: true}}
+			if got := FormatSQLWithConfig(input, cfg); got != want {
 				t.Errorf("got %q, want %q", got, want)
+			}
+			// the guard accepts every strip the rule makes
+			if got, err := Format(input, cfg); err != nil || got != want {
+				t.Errorf("Format: got %q, %v; want %q", got, err, want)
 			}
 		})
 	}
@@ -1860,5 +1865,38 @@ func TestSelectList_TrailingComma(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestGuard_StripQuotesOnlyAcceptsSafeStrips checks the guard itself: with
+// strip_quotes on, a quoted identifier may match a bare one only when the
+// strip is safe (isSafeBareIdentifier), so a regression that stripped
+// "id" or "My Col" would be refused rather than written.
+func TestGuard_StripQuotesOnlyAcceptsSafeStrips(t *testing.T) {
+	strip := RulesConfig{StripQuotes: true}
+	for _, tc := range []struct {
+		name, input, output string
+		rules               RulesConfig
+		ok                  bool
+	}{
+		{"safe strip", `select "USER_ID" from t`, `select USER_ID from t`, strip, true},
+		{"qualified safe strip", `select "SCH"."T".A from t`, `select SCH.T.A from t`, strip, true},
+		{"quotes kept", `select "user_id" from t`, `select "user_id" from t`, strip, true},
+		{"lowercase quoted name stripped", `select "id" from t`, `select id from t`, strip, false},
+		{"mixed-case quoted name stripped", `select "Mixed" from t`, `select Mixed from t`, strip, false},
+		{"name with a space stripped", `select "My Col" from t`, `select My Col from t`, strip, false},
+		{"keyword stripped", `select "SELECT" from t`, `select SELECT from t`, strip, false},
+		{"escaped quote stripped", `select "A""B" from t`, `select A""B from t`, strip, false},
+		{"without strip_quotes a strip is refused", `select "USER_ID" from t`, `select USER_ID from t`, RulesConfig{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkFormatted(tc.input, tc.output, tc.rules)
+			if tc.ok && err != nil {
+				t.Errorf("refused a correct output: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Errorf("accepted %q -> %q", tc.input, tc.output)
+			}
+		})
 	}
 }
