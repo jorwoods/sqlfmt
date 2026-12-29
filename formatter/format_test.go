@@ -1743,3 +1743,83 @@ func TestLeadingComma_AlterAndUpdate(t *testing.T) {
 		})
 	}
 }
+
+// TestTrailingLineComments checks that a line comment after code on the
+// same line stays at the end of that code's line, verbatim, and that any
+// code the renderer put after it on that line moves to the next line, so
+// the comment can't comment it out.
+func TestTrailingLineComments(t *testing.T) {
+	andOr := alterRules
+	andOr.NewlineBeforeAndOr = true
+	blank := alterRules
+	blank.BlankLinesBetweenStatements = true
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"after an item in a vertical select list",
+			"select a, -- note\n b, c, d from t",
+			"SELECT a, -- note\n       b,\n       c,\n       d\n  FROM t", alterRules},
+		{"after an item in a horizontal select list: the rest moves to the next line",
+			"select a, -- note\n b from t",
+			"SELECT a, -- note\n          b\n  FROM t", alterRules},
+		{"at the end of a statement",
+			"select a from t -- trailing comment",
+			"SELECT a\n  FROM t -- trailing comment", alterRules},
+		{"on a WHERE line",
+			"select a from t where x = 1 -- end\nand y = 2",
+			"SELECT a\n  FROM t\n WHERE x = 1 -- end\n   AND y = 2", andOr},
+		{"after a semicolon",
+			"select a from t; -- done\nselect b from u",
+			"SELECT a\n  FROM t\n; -- done\n\nSELECT b\n  FROM u", blank},
+		{"single-line renderer",
+			"select a -- c\nfrom t",
+			"select a -- c\n         from t", RulesConfig{OperatorSpacing: true}},
+		{"before a leading comma: the comment goes after the comma",
+			"select a -- c\n, b from t",
+			"SELECT a, -- c\n          b\n  FROM t", alterRules},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got := FormatSQLWithConfig(tc.input, cfg)
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again := FormatSQLWithConfig(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+}
+
+// TestFormat_PassesThroughTrailingLineComments checks that Format accepts
+// trailing line comments in every renderer, each verbatim and followed by
+// a newline.
+func TestFormat_PassesThroughTrailingLineComments(t *testing.T) {
+	inputs := []string{
+		"select a from t -- trailing comment",
+		"select a, -- between\n b from t where x = 1 -- end",
+		"select a from t; -- done\nselect b from u",
+		"select a // slash comment\nfrom t",
+	}
+	commentRe := regexp.MustCompile(`--[^\n]*|//[^\n]*`)
+	for _, input := range inputs {
+		for name, rules := range guardRendererConfigs {
+			t.Run(name+"/"+input, func(t *testing.T) {
+				out, err := Format(input, &Config{Rules: rules})
+				if err != nil {
+					t.Fatalf("Format refused: %v", err)
+				}
+				for _, c := range commentRe.FindAllString(input, -1) {
+					i := strings.Index(out, c)
+					if i == -1 {
+						t.Fatalf("comment %q not passed through: %q", c, out)
+					}
+					if rest := out[i+len(c):]; rest != "" && !strings.HasPrefix(rest, "\n") {
+						t.Errorf("comment %q not followed by a newline: %q", c, out)
+					}
+				}
+			})
+		}
+	}
+}
