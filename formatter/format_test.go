@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	antlr "github.com/antlr4-go/antlr/v4"
+	"github.com/jorwoods/sqlfmt/parser"
 )
 
 
@@ -1575,6 +1576,71 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			if _, _, syntaxErrors := lexAndParse(input); syntaxErrors > 0 {
 				t.Errorf("got %d syntax error(s)", syntaxErrors)
+			}
+		})
+	}
+}
+
+// TestFormat_KeywordNamedColumns checks that a keyword used as a name --
+// a column called join or order -- is formatted as a name, not as the clause
+// the renderer would otherwise start there. It covers every keyword the
+// grammar accepts as a column (generated from the lexer, not a hand-kept
+// list) in several query shapes and configs; Format must not refuse.
+func TestFormat_KeywordNamedColumns(t *testing.T) {
+	all := DefaultRules()
+	all.RequireExplicitAS, all.LeadingComma, all.IndentSubquery, all.IdentifierCase = true, true, true, "lower"
+	configs := map[string]RulesConfig{
+		"default":     DefaultRules(),
+		"all":         all,
+		"align only":  {AlignClauses: true},
+		"select list": {FormatSelectList: true},
+		"joins only":  {NewlineBeforeJoin: true},
+	}
+	shapes := []string{
+		"select %s from t",
+		"select %s",
+		"select a, %s from t where %s = 1",
+		"select t.%s from t",
+		"select %s, count(*) from t group by %s",
+		"select a from t where %s = 1 order by %s",
+	}
+	literals := parser.NewSnowflakeLexer(nil).LiteralNames
+	words := 0
+	for ttype := range keywordTokenTypes() {
+		word := strings.ToLower(strings.Trim(literals[ttype], "'"))
+		if _, _, syntaxErrors := parseWithMode("select "+word+" from t", false, false); syntaxErrors > 0 {
+			continue // not usable as a column name
+		}
+		words++
+		for _, shape := range shapes {
+			input := strings.ReplaceAll(shape, "%s", word)
+			for name, rules := range configs {
+				if _, err := Format(input, &Config{Rules: rules}); err != nil {
+					t.Errorf("%s: %q: %v", name, input, err)
+				}
+			}
+		}
+	}
+	if words < 200 {
+		t.Fatalf("only %d keywords usable as column names; the corpus is broken", words)
+	}
+
+	for _, tc := range []struct{ input, want string }{
+		{"select join from t", "SELECT join\n  FROM t"},
+		{"select a, join from t", "SELECT a, join\n  FROM t"}, // like `select a, b`
+		{"select t.join from t", "SELECT t.join\n  FROM t"},
+		{"select join", "SELECT join"},
+		{"select order from t", "SELECT order\n  FROM t"},
+		{"select order", "SELECT order"},
+		{"select a from t join u on t.join = u.order", "SELECT a\n  FROM t\n  JOIN u\n    ON t.join = u.order"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			got, err := Format(tc.input, &Config{Rules: DefaultRules()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(got) != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", strings.TrimSpace(got), tc.want)
 			}
 		})
 	}
