@@ -811,6 +811,36 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{RequireExplicitAS: true, OperatorSpacing: true},
 	},
 	{
+		name:     "operator_spacing: object key colon and bind-variable colon are not merged into a :: cast",
+		input:    `select {'k': :v} obj from t`,
+		expected: "select { 'k': :v } obj from t",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
+		name:     "operator_spacing: object key colon and bind-variable colon are not merged into a :: cast (aligned)",
+		input:    `select {'k': :v} obj from t`,
+		expected: "select { 'k': :v } obj\n  from t",
+		rules:    RulesConfig{OperatorSpacing: true, AlignClauses: true},
+	},
+	{
+		name:     "operator_spacing: bind variable after a comparison operator keeps its leading space",
+		input:    `select * from t where x = :v and y > :w`,
+		expected: "select * from t where x = :v and y > :w",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
+		name:     "operator_spacing: bind variable after a comparison operator keeps its leading space (aligned)",
+		input:    `select * from t where x = :v and y > :w`,
+		expected: "select *\n  from t\n where x = :v and y > :w",
+		rules:    RulesConfig{OperatorSpacing: true, AlignClauses: true},
+	},
+	{
+		name:     "operator_spacing: cast of a bind variable stays tight",
+		input:    `select :v :: int from t`,
+		expected: "select :v::int from t",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
 		name:     "require_explicit_as: CTAS after another statement gets no AS between DDL keywords",
 		input:    `select 1; create or replace temporary table foo as select id from t`,
 		expected: "SELECT 1\n;\n\nCREATE OR REPLACE TEMPORARY TABLE foo AS\n  SELECT id\n    FROM t",

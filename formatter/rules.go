@@ -43,6 +43,7 @@ var unarySignContextTypes = map[int]bool{
 	parser.SnowflakeLexerDIVIDE: true,
 	parser.SnowflakeLexerSTAR:   true,
 	parser.SnowflakeLexerMODULE: true,
+	parser.SnowflakeLexerCOLON:  true,
 	parser.SnowflakeLexerSELECT: true,
 	parser.SnowflakeLexerWHERE:  true,
 	parser.SnowflakeLexerAND:    true,
@@ -73,6 +74,13 @@ func isUnarySignPositionType(ttype int, prevText string, prevTtype int) bool {
 	if ttype != parser.SnowflakeLexerPLUS && ttype != parser.SnowflakeLexerMINUS {
 		return false
 	}
+	return isValuePositionType(prevText, prevTtype)
+}
+
+// isValuePositionType reports whether the token after prev is where a value
+// is expected rather than following an operand. Mirrors isValuePosition but
+// works off token types, for tokensToText.
+func isValuePositionType(prevText string, prevTtype int) bool {
 	return prevText == "" || prevText == "(" || prevText == "," || unarySignContextTypes[prevTtype]
 }
 
@@ -753,8 +761,15 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 				// no space
 			} else if text == "." || prev == "." {
 				// no space around qualifier dot, e.g. a.id
-			} else if isPathOrCastOperator(text) || isPathOrCastOperator(prev) {
-				// no space around path/cast operators, e.g. v:foo, x::int
+			} else if isPathOrCastOperator(text) {
+				// tight after an operand (v:foo, x::int); spaced where a
+				// value is expected, as a bind-variable prefix (x = :v), so
+				// two adjacent ':' tokens never merge into a '::' cast
+				if isValuePosition(prev) {
+					out.WriteString(" ")
+				}
+			} else if isPathOrCastOperator(prev) {
+				// no space after a path/cast operator or bind-variable prefix
 			} else if prevIsUnarySign {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
@@ -790,6 +805,7 @@ func isPathOrCastOperator(text string) bool {
 var unarySignContextSymbols = map[string]bool{
 	"=": true, ">": true, ">=": true, "<": true, "<=": true,
 	"!=": true, "+": true, "-": true, "/": true, "*": true, "%": true,
+	":": true,
 }
 
 // unarySignContextKeywords are keyword texts after which a following '+' or
@@ -808,6 +824,13 @@ func isUnarySignPosition(text, prev string) bool {
 	if text != "+" && text != "-" {
 		return false
 	}
+	return isValuePosition(prev)
+}
+
+// isValuePosition reports whether the token after prev is where a value is
+// expected (start of an item, after '(' or ',', after an operator or a
+// keyword like SELECT/WHERE) rather than following an operand.
+func isValuePosition(prev string) bool {
 	// A trailing comma may be glued onto the previous token's text (e.g.
 	// alignClausesOnly appends "," directly onto the prior line element
 	// instead of keeping it as its own array entry).
@@ -965,8 +988,14 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 				// no space
 			} else if text == "." || prev == "." {
 				// no space around qualifier dot, e.g. a.id
-			} else if isPathOrCastOperator(text) || isPathOrCastOperator(prev) {
-				// no space around path/cast operators, e.g. v:foo, x::int
+			} else if isPathOrCastOperator(text) {
+				// see joinTokens: tight after an operand, spaced as a
+				// bind-variable prefix
+				if isValuePositionType(prev, prevTtype) {
+					out.WriteString(" ")
+				}
+			} else if isPathOrCastOperator(prev) {
+				// no space after a path/cast operator or bind-variable prefix
 			} else if prevIsUnarySign {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
