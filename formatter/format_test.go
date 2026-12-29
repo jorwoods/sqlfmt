@@ -992,6 +992,12 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{OperatorSpacing: true, AlignClauses: true},
 	},
 	{
+		name:     "operator_spacing: positional bind variables are spaced like any value",
+		input:    `select * from t where a = ? and b in (?, ?)`,
+		expected: "select * from t where a = ? and b in (?, ?)",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
 		name:     "operator_spacing: positional column references stay tight",
 		input:    `select $1, t.$2 from t`,
 		expected: "select $1, t.$2 from t",
@@ -1078,6 +1084,11 @@ var requireExplicitASCorpus = []struct {
 	{`select a from t where x between 1 and 2 and y is not null and z in (1, 2)`, nil},
 	{`select a from t where exists (select 1 from s where s.id = t.id)`, nil},
 	{`select a from t where a is distinct from b`, nil},
+	// bind variables
+	{`select {'k': :v} obj from t`, []string{"obj"}},
+	{`select * from t tx where x = :v and y = ? and z = :1`, []string{"tx"}},
+	{`select iff(:flag, 1, 0) fl, :p::int pi from t`, []string{"fl", "pi"}},
+	{`update t set a = :a where id = ?`, nil},
 	// window frames
 	{`select sum(a) over (order by b rows between unbounded preceding and current row) running from t`, []string{"running"}},
 	{`select avg(a) over (partition by c order by b rows between 2 preceding and 2 following) mavg from t tf`, []string{"mavg", "tf"}},
@@ -1130,13 +1141,13 @@ var requireExplicitASCorpus = []struct {
 }
 
 // requireExplicitASUnparseable is valid Snowflake the grammar can't parse
-// yet (no bind variables in expressions). require_explicit_as
+// yet (no IDENTIFIER(...) in a FROM clause). require_explicit_as
 // must leave these statements untouched rather than guess at aliases from
 // an error-recovered parse tree. Move a case to requireExplicitASCorpus
 // once the grammar supports it.
 var requireExplicitASUnparseable = []string{
-	`select {'k': :v} obj from t`,
-	`select * from t tx where x = :v`,
+	`select count(*) cnt from identifier('t') tx`,
+	`select count(*) cnt from identifier(:t) tx`,
 }
 
 // TestRequireExplicitAS_Corpus checks that enabling require_explicit_as only
@@ -1169,7 +1180,7 @@ func TestRequireExplicitAS_Corpus(t *testing.T) {
 // TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements checks that a
 // statement the grammar can't parse doesn't keep AS out of the next one.
 func TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements(t *testing.T) {
-	input := `select * from t tx where x = :v; select a ca from t`
+	input := `select count(*) cnt from identifier(:t) tx; select a ca from t`
 	without := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
 	want := strings.Replace(without, " ca ", " AS ca ", 1)
 	got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
