@@ -78,3 +78,21 @@ type syntaxErrorCounter struct {
 func (c *syntaxErrorCounter) SyntaxError(antlr.Recognizer, interface{}, int, int, string, antlr.RecognitionException) {
 	c.count++
 }
+
+// parseQuietly lexes and parses sql without printing syntax errors, returning
+// the token stream, the parse tree and how many errors were reported. For
+// passes that re-parse rendered output, whose errors lexAndParse has already
+// reported on the input.
+func parseQuietly(sql string) (antlr.TokenStream, antlr.Tree, int) {
+	errs := &syntaxErrorCounter{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lexer := parser.NewSnowflakeLexer(antlr.NewInputStream(sql))
+	lexer.RemoveErrorListeners()
+	lexer.AddErrorListener(errs)
+	stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
+	p := parser.NewSnowflakeParser(stream)
+	p.RemoveErrorListeners()
+	p.AddErrorListener(errs)
+	tree := p.Snowflake_file()
+	stream.Fill()
+	return stream, tree, errs.count
+}
