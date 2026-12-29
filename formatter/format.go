@@ -127,9 +127,9 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 	if rules.InlineOverride {
 		result = inlineSimpleStatements(result, operatorSpacingEnabled(&Config{Rules: rules}))
 	}
-	if rules.IndentSubquery {
-		result = indentSubqueries(result)
-	}
+	// Always: a subquery the renderer broke across lines must be indented.
+	// indent_subquery also breaks out subqueries that fit on one line.
+	result = indentSubqueries(result, rules.IndentSubquery)
 	if rules.IndentCaseWhen {
 		result = formatCaseExpressions(result)
 	}

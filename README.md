@@ -50,7 +50,7 @@ Configs are never merged with each other: the first file found is used, and any 
 | Leading Comma CTE              | `leading_comma_cte`                | `false` | Move the CTE separator comma to the start of the next CTE's line (no-op when `cte_formatting` is enabled) |
 | Remove Redundant Parentheses   | `remove_redundant_parens`          | `false` | Remove unnecessary parentheses around simple expressions in WHERE, AND, OR, ON, and HAVING clauses |
 | Newline Before Set Operation   | `newline_before_set_op`            | `false` | Place UNION, INTERSECT, and EXCEPT each on their own line                                          |
-| Indent Subquery                | `indent_subquery`                  | `false` | Format inline subqueries to multi-line with 2-space indentation per nesting level                  |
+| Indent Subquery                | `indent_subquery`                  | `false` | Also break subqueries that fit on one line onto their own lines. A subquery that spans several lines is always indented, whether or not this is on: its contents go 2 spaces past the line its `(` is on, and the `)` starts its own line at that line's indentation |
 | Newline Before GROUP BY        | `newline_before_group_by`          | `false` | Place GROUP BY on its own line                                                                     |
 | Newline Before ORDER BY        | `newline_before_order_by`          | `false` | Place ORDER BY on its own line                                                                     |
 | Newline Before HAVING          | `newline_before_having`            | `false` | Place HAVING on its own line                                                                       |

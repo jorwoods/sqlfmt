@@ -489,7 +489,7 @@ var testCases = []formatTestCase{
 	{
 		name:     "cte: WITH uppercased, AS followed by space before paren",
 		input:    `with cte as (select id from users) select * from cte`,
-		expected: "WITH cte AS (\nSELECT id\n  FROM users)\nSELECT *\n  FROM cte",
+		expected: "WITH cte AS (\n  SELECT id\n    FROM users\n)\nSELECT *\n  FROM cte",
 		rules:    RulesConfig{UppercaseKeywords: true, AlignClauses: true},
 	},
 	{
@@ -531,7 +531,7 @@ var testCases = []formatTestCase{
 	{
 		name:     "normalize_order_direction: subquery's own ORDER BY still normalized (statement scope)",
 		input:    `select id from (select id from t order by name) s`,
-		expected: "SELECT id\n  FROM (\nSELECT id\n  FROM t\n ORDER BY name ASC) s",
+		expected: "SELECT id\n  FROM (\n    SELECT id\n      FROM t\n     ORDER BY name ASC\n  ) s",
 		rules:    RulesConfig{UppercaseKeywords: true, AlignClauses: true, NormalizeOrderDirection: true, OperatorSpacing: true},
 	},
 	{
@@ -782,6 +782,42 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{UppercaseKeywords: true, AlignClauses: true, OperatorSpacing: true, CTEFormatting: true, InlineOverride: true},
 	},
 	{
+		name:     "subquery: a FROM subquery is indented past its opening line, with the closing paren on its own line",
+		input:    `select s.a from (select a, b from t where b > 1) s where s.a = 2`,
+		expected: "SELECT s.a\n  FROM (\n    SELECT a, b\n      FROM t\n     WHERE b > 1\n  ) AS s\n WHERE s.a = 2",
+		rules:    subqueryRules,
+	},
+	{
+		name:     "subquery: an IN subquery is indented past its opening line",
+		input:    `select * from t where id in (select id from u where u.x = 1) and y = 2`,
+		expected: "SELECT *\n  FROM t\n WHERE id IN (\n   SELECT id\n     FROM u\n    WHERE u.x = 1\n ) AND y = 2",
+		rules:    subqueryRules,
+	},
+	{
+		name:     "subquery: a scalar subquery in the select list is indented",
+		input:    `select a, (select max(b) from u where u.id = t.id) mb from t`,
+		expected: "SELECT a, (\n  SELECT max(b)\n    FROM u\n   WHERE u.id = t.id\n) AS mb\n  FROM t",
+		rules:    subqueryRules,
+	},
+	{
+		name:     "subquery: nested subqueries are indented one level per subquery",
+		input:    `select a from (select a from (select a from t where a > 0) i where a < 9) o`,
+		expected: "SELECT a\n  FROM (\n    SELECT a\n      FROM (\n        SELECT a\n          FROM t\n         WHERE a > 0\n      ) AS i\n     WHERE a < 9\n  ) AS o",
+		rules:    subqueryRules,
+	},
+	{
+		name:     "subquery: a one-line subquery stays inline when indent_subquery is off",
+		input:    `select a from (select b from t) s`,
+		expected: "select a from (select b from t) s",
+		rules:    RulesConfig{OperatorSpacing: true},
+	},
+	{
+		name:     "subquery: parens and SELECT inside a string literal are untouched",
+		input:    `select '(select x from y)' a from t where b > 1`,
+		expected: "SELECT '(select x from y)' AS a\n  FROM t\n WHERE b > 1",
+		rules:    subqueryRules,
+	},
+	{
 		name:     "remove_redundant_parens: preserves precedence-changing parens",
 		input:    `select id from users where (a = 1 or b = 2) and c = 3`,
 		expected: "SELECT id FROM users WHERE (a = 1 OR b = 2) AND c = 3",
@@ -862,7 +898,7 @@ var testCases = []formatTestCase{
 	{
 		name:     "nested scope: subquery's own WHERE still breaks while its window function's ORDER BY stays inline",
 		input:    `select id from (select id, row_number() over (order by x) as rn from t where coalesce(a,b) = 1) s where s.rn = 1`,
-		expected: "SELECT id\n  FROM (\nSELECT id, row_number() OVER (ORDER BY x) AS rn\n  FROM t\n WHERE coalesce(a, b) = 1) s\n WHERE s.rn = 1",
+		expected: "SELECT id\n  FROM (\n    SELECT id, row_number() OVER (ORDER BY x) AS rn\n      FROM t\n     WHERE coalesce(a, b) = 1\n  ) s\n WHERE s.rn = 1",
 		rules:    RulesConfig{UppercaseKeywords: true, AlignClauses: true, OperatorSpacing: true},
 	},
 	{
@@ -1224,5 +1260,30 @@ func TestDefaultRules_JoinNewlinesOn(t *testing.T) {
 	want := "SELECT a\n  FROM t\n  JOIN u\n    ON t.id = u.id\n   AND t.x = u.x\n WHERE b = 1\n   AND c = 2"
 	if got != want {
 		t.Errorf("formatting with no config\n--- got:\n%s\n--- want:\n%s", got, want)
+	}
+}
+
+// subqueryRules are the default-config renderer rules, which break
+// subqueries across lines.
+var subqueryRules = RulesConfig{UppercaseKeywords: true, AlignClauses: true, FormatSelectList: true, OperatorSpacing: true, RequireExplicitAS: true}
+
+// TestSubqueryIndentation_Idempotent checks that formatting already-formatted
+// output changes nothing, so a subquery is never indented twice.
+func TestSubqueryIndentation_Idempotent(t *testing.T) {
+	for _, input := range []string{
+		`select s.a from (select a, b from t where b > 1) s where s.a = 2`,
+		`select * from t where id in (select id from u where u.x = 1) and y = 2`,
+		`select a from (select a from (select a from t where a > 0) i where a < 9) o`,
+		`with c as (select a from (select a from t where a > 0) i) select * from c`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			rules := subqueryRules
+			rules.CTEFormatting = true
+			cfg := &Config{Rules: rules}
+			once := FormatSQLWithConfig(input, cfg)
+			if twice := FormatSQLWithConfig(once, cfg); twice != once {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", once, twice)
+			}
+		})
 	}
 }
