@@ -4703,9 +4703,10 @@ column_elem
 
 // A qualifier always ends in DOT; without it on the object_name branch,
 // `a col_a` parsed as a qualified column instead of a column plus alias.
+// alias DOT stays first so single-part qualifiers keep their existing tree.
 object_name_or_alias
-    : object_name DOT
-    | alias DOT
+    : alias DOT
+    | object_name DOT
     ;
 
 exclude_clause
