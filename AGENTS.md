@@ -10,6 +10,7 @@
   - `config_test.go`, `format_test.go`: Unit tests for config and formatting.
 - **parser/**: ANTLR-generated Snowflake SQL grammar, lexer, and parser. Do not edit generated files directly.
   - Generated `.go`/`.interp`/`.tokens` files are gitignored; CI regenerates them from the `.g4` files with ANTLR 4.13.1. Fix grammar bugs in `SnowflakeParser.g4` / `SnowflakeLexer.g4`, then regenerate locally from `parser/` with `uvx --from antlr4-tools antlr4 -v 4.13.1 -Dlanguage=Go -o . SnowflakeLexer.g4 SnowflakeParser.g4` (installs a JRE under `~/.jre` on first run).
+  - The `.g4` files are vendored from [antlr/grammars-v4 `sql/snowflake`](https://github.com/antlr/grammars-v4/tree/master/sql/snowflake) at commit `95a79be1`, plus local fixes each marked with a comment in `SnowflakeParser.g4` (`object_name_or_alias` requires a trailing DOT; `object_ref` table aliases are non-greedy `as_alias??`). To upgrade: copy upstream's `.g4` files in, re-apply the local fixes (the diff between our `.g4` and upstream at the vendored commit), regenerate, and update this commit hash.
 - **sqlfmt.yaml**: Example config for rule toggles (see README for all options).
 - **.editorconfig**: Enforces spaces-only indentation and other style rules.
 - **README.md**: Project overview, rule documentation, and contribution guide.

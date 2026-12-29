@@ -370,8 +370,7 @@ func (e *treeEmitter) emitSearchCondition(ctx parser.ISearch_conditionContext) [
 // its catch-all "| expr" alternative (no comparison/BETWEEN/IN/LIKE/IS/...
 // set), nil otherwise.
 func solePredicateExpr(p parser.IPredicateContext) parser.IExprContext {
-	if p.Comparison_operator() != nil || p.EXISTS() != nil || p.BETWEEN() != nil ||
-		p.IN() != nil || p.LIKE() != nil || p.ILIKE() != nil || p.RLIKE() != nil || p.IS() != nil {
+	if p.Comparison_operator() != nil || p.EXISTS() != nil || p.BETWEEN() != nil {
 		return nil
 	}
 	exprs := p.AllExpr()
@@ -491,26 +490,34 @@ func (e *treeEmitter) emitJoinClauses(joins []parser.IJoin_clauseContext, indent
 	var lines []string
 	for _, j := range joins {
 		head := indent + "  "
-		if qt := j.Join_type(); qt != nil {
-			head += e.emitRuleRange(qt.(antlr.ParserRuleContext)) + " "
-		} else if j.NATURAL() != nil {
+		if j.NATURAL() != nil {
 			head += upperKeywordText(j.NATURAL()) + " "
-			if oj := j.Outer_join(); oj != nil {
-				head += e.emitRuleRange(oj.(antlr.ParserRuleContext)) + " "
-			}
 		} else if j.CROSS() != nil {
 			head += upperKeywordText(j.CROSS()) + " "
+		} else if j.ASOF() != nil {
+			head += upperKeywordText(j.ASOF()) + " "
+		}
+		if qt := j.Join_type(); qt != nil {
+			head += e.emitRuleRange(qt.(antlr.ParserRuleContext)) + " "
+		}
+		if j.DIRECTED() != nil {
+			head += upperKeywordText(j.DIRECTED()) + " "
 		}
 		head += upperKeywordText(j.JOIN()) + " " + e.emitObjectRefWithAlias(j.Object_ref())
-		if cond := j.Search_condition(); cond != nil {
-			condLines := e.emitSearchCondition(cond)
-			condLines[0] = indent + "    " + upperKeywordText(j.ON()) + " " + condLines[0]
-			lines = append(lines, head)
-			lines = append(lines, condLines...)
-			continue
+		if j.MATCH_CONDITION() != nil {
+			head += " " + upperKeywordText(j.MATCH_CONDITION()) + "(" + e.emitRuleRange(j.Expr().(antlr.ParserRuleContext)) + ")"
 		}
-		if j.USING() != nil {
-			head += " " + upperKeywordText(j.USING()) + " (" + e.emitRuleRange(j.Column_list().(antlr.ParserRuleContext)) + ")"
+		if ou := j.On_using_clause(); ou != nil {
+			if cond := ou.Search_condition(); cond != nil {
+				condLines := e.emitSearchCondition(cond)
+				condLines[0] = indent + "    " + upperKeywordText(ou.ON()) + " " + condLines[0]
+				lines = append(lines, head)
+				lines = append(lines, condLines...)
+				continue
+			}
+			if ou.USING() != nil {
+				head += " " + upperKeywordText(ou.USING()) + " " + e.emitRuleRange(ou.Column_list_in_parentheses().(antlr.ParserRuleContext))
+			}
 		}
 		lines = append(lines, head)
 	}
@@ -586,7 +593,7 @@ func exprOverClause(ctx parser.IExprContext) parser.IOver_clauseContext {
 
 func (e *treeEmitter) emitOverClause(ctx parser.IOver_clauseContext) string {
 	var inner []string
-	if pb := ctx.Partition_by(); pb != nil {
+	if pb := ctx.Window_partition_by(); pb != nil {
 		inner = append(inner, e.emitPartitionBy(pb))
 	}
 	if ob := ctx.Order_by_expr(); ob != nil {
@@ -597,10 +604,14 @@ func (e *treeEmitter) emitOverClause(ctx parser.IOver_clauseContext) string {
 
 // emitPartitionBy explicitly uppercases PARTITION (see emitExpr) since the
 // global token-mutation pass can't safely do it for this ambiguous token.
-func (e *treeEmitter) emitPartitionBy(ctx parser.IPartition_byContext) string {
+func (e *treeEmitter) emitPartitionBy(ctx parser.IWindow_partition_byContext) string {
 	kw := ctx.PARTITION().GetText()
 	if e.rules.UppercaseKeywords {
 		kw = strings.ToUpper(kw)
 	}
-	return kw + " " + upperKeywordText(ctx.BY()) + " " + e.emitRuleRange(ctx.Expr_list().(antlr.ParserRuleContext))
+	by := kw + " " + upperKeywordText(ctx.BY())
+	if ctx.EXCLUDING() != nil {
+		by += " " + upperKeywordText(ctx.EXCLUDING())
+	}
+	return by + " " + e.emitRuleRange(ctx.Expr_list().(antlr.ParserRuleContext))
 }
