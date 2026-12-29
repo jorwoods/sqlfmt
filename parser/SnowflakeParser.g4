@@ -4008,15 +4008,17 @@ id_
     | unary_or_binary_builtin_function
     | binary_builtin_function
     | join_side_function
+    | join_keyword
     | binary_or_ternary_builtin_function
     | ternary_builtin_function
     ;
 
-// A table alias is any id_ except LEFT and RIGHT. They name functions
-// (LEFT(s, n)) and may name columns, but Snowflake bars them as FROM-clause
-// table names/aliases, so excluding them here keeps `t LEFT JOIN u` a join
-// rather than table t aliased LEFT -- without a non-greedy alias, which
-// SLL prediction can't decide.
+// A table alias is any id_ except the words Snowflake bars as FROM-clause
+// table names/aliases (CROSS, FULL, INNER, JOIN, LATERAL, LEFT, NATURAL,
+// OUTER, RIGHT, USING -- the others aren't in id_). Excluding them keeps
+// `t LEFT JOIN u` a join rather than table t aliased LEFT -- without a
+// non-greedy alias, which SLL prediction can't decide -- while LEFT and
+// RIGHT stay usable as functions and all of them as column names.
 // https://docs.snowflake.com/en/sql-reference/reserved-keywords
 table_alias
     : ID
@@ -4037,6 +4039,11 @@ table_alias
 join_side_function
     : LEFT
     | RIGHT
+    ;
+
+join_keyword
+    : JOIN
+    | OUTER
     ;
 
 keyword
@@ -4061,7 +4068,6 @@ keyword
     | IF
     | JOB
     | JOBS
-    | JOIN
     | KEY
     | LAG
     | LANGUAGE
@@ -4070,7 +4076,6 @@ keyword
     | MODE
     | NOORDER
     | ORDER
-    | OUTER
     | POLICY
     | POOL
     | RECURSIVE
@@ -4187,7 +4192,6 @@ non_reserved_words
     | ORGADMIN
     | ORIGIN
     | OUTBOUND
-    | OUTER
     | OWNER
     | PARTITION
     | PASSWORD

@@ -1555,8 +1555,11 @@ func TestFormat_PassesThroughBlockAndOwnLineComments(t *testing.T) {
 // grammar fix (listed in AGENTS.md, each proposed upstream) parse cleanly.
 func TestParse_LocalGrammarFixes(t *testing.T) {
 	for _, input := range []string{
-		// object_ref table aliases are non-greedy (grammars-v4#5339)
+		// table aliases exclude the words Snowflake bars as FROM-clause
+		// aliases, which stay usable as columns and functions (grammars-v4#5339)
 		`select a from t left join u on t.id = u.id`,
+		`select left, right, join, outer, left(s, 1), right(s, 2) from t`,
+		`create table t (left int, right int, join int, outer int)`,
 		// window frames (grammars-v4#5340)
 		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
 		// bind variables (grammars-v4#5341)
@@ -1572,6 +1575,31 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			if _, _, syntaxErrors := lexAndParse(input); syntaxErrors > 0 {
 				t.Errorf("got %d syntax error(s)", syntaxErrors)
+			}
+		})
+	}
+}
+
+// TestParse_FromBarredAliasesRejected checks that the words Snowflake bars
+// as FROM-clause table names/aliases (reserved keywords: "Cannot be used as
+// table name or alias in a FROM clause") aren't parsed as table aliases.
+// Accepting them made invalid SQL parse and let `t LEFT JOIN u` read as table
+// t aliased LEFT (grammars-v4#5339).
+func TestParse_FromBarredAliasesRejected(t *testing.T) {
+	for _, input := range []string{
+		`select * from t left`,
+		`select * from t right`,
+		`select * from t join`,
+		`select * from t outer`,
+		`select * from t as join`,
+		`select * from t as outer`,
+		`select * from (select 1 a) join`,
+		`select * from table(flatten(input => parse_json('[1]'))) outer`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, _, syntaxErrors := parseWithMode(input, false, false)
+			if syntaxErrors == 0 {
+				t.Errorf("parsed without error; a FROM-barred keyword was taken as a table alias")
 			}
 		})
 	}
