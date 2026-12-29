@@ -1482,3 +1482,26 @@ func TestFormat_PassesThroughBlockAndOwnLineComments(t *testing.T) {
 		}
 	}
 }
+
+// TestParse_LocalGrammarFixes checks that statements depending on each local
+// grammar fix (listed in AGENTS.md, each proposed upstream) parse cleanly.
+func TestParse_LocalGrammarFixes(t *testing.T) {
+	for _, input := range []string{
+		// object_ref table aliases are non-greedy (grammars-v4#5339)
+		`select a from t left join u on t.id = u.id`,
+		// window frames (grammars-v4#5340)
+		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
+		// bind variables (grammars-v4#5341)
+		`select * from t where a = ? and b = :name and c = :1`,
+		// no '@' in unquoted identifiers (grammars-v4#5342)
+		`list@mystage`,
+		`copy into t from@mystage`,
+		`select "a@b" from t`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			if _, _, syntaxErrors := lexAndParse(input); syntaxErrors > 0 {
+				t.Errorf("got %d syntax error(s)", syntaxErrors)
+			}
+		})
+	}
+}

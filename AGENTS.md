@@ -19,6 +19,8 @@
     - `object_ref` table aliases are non-greedy (`as_alias??`) — [grammars-v4#5339](https://github.com/antlr/grammars-v4/pull/5339)
     - `ROWS`/`RANGE` window frames (`window_frame` rules, `FOLLOWING`/`PRECEDING`/`RANGE`/`UNBOUNDED` tokens) — [grammars-v4#5340](https://github.com/antlr/grammars-v4/pull/5340)
     - Bind variables in expressions (`bind_variable`: `:name`, `:1`, `?`; `QUESTION` token) — [grammars-v4#5341](https://github.com/antlr/grammars-v4/pull/5341)
+    - No `@` in unquoted identifiers (lexer `ID` rule) — [grammars-v4#5342](https://github.com/antlr/grammars-v4/pull/5342)
+  - `TestParse_LocalGrammarFixes` in `format_test.go` has a statement for each local fix that only parses with it.
   - To upgrade: copy upstream's `.g4` files in, re-apply the local fixes (the diff between our `.g4` and upstream at the vendored commit), regenerate, and update this commit hash.
 - **sqlfmt.yaml**: Example config for rule toggles (see README for all options).
 - **.editorconfig**: Enforces spaces-only indentation and other style rules.
