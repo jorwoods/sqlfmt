@@ -42,14 +42,7 @@ func effectiveRules(cfg *Config) RulesConfig {
 	if cfg != nil {
 		return cfg.Rules
 	}
-	return RulesConfig{
-		UppercaseKeywords:           true,
-		AlignClauses:                true,
-		StripQuotes:                 true,
-		FormatSelectList:            true,
-		RequireExplicitAS:           false,
-		OperatorSpacing:             true,
-	}
+	return DefaultRules()
 }
 
 // lexAndParse returns the token stream, the parse tree, and how many

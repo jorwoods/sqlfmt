@@ -1,4 +1,6 @@
-# Example sqlfmt configuration file
+# Example sqlfmt configuration file.
+# A rule left out takes its built-in default (see README); set it to false to
+# turn off one that defaults to on.
 rules:
   uppercase_keywords: true
   align_clauses: true
