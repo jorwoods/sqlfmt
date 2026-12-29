@@ -880,3 +880,34 @@ func TestFormatSQL(t *testing.T) {
 			       })
 		       }
 }
+
+// TestRequireExplicitAS_BracesAndBrackets checks that enabling
+// require_explicit_as only inserts AS before the real alias, never around the
+// braces/brackets of an object literal, array literal, or subscript.
+func TestRequireExplicitAS_BracesAndBrackets(t *testing.T) {
+	cases := []struct {
+		input string
+		alias string // "" means no alias: output must be unchanged
+	}{
+		{`select {'k': :v} obj from t`, "obj"},
+		{`select {'a': 1, 'b': x} obj from t`, "obj"},
+		{`select {'k': [1, {'j': x}]} obj from t`, "obj"},
+		{`select [1, 2] arr from t`, "arr"},
+		{`select arr[0] first_item from t`, "first_item"},
+		{`select v['k'] val from t`, "val"},
+		{`select {'k': 1}, [1, 2], arr[0] from t`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			without := FormatSQLWithConfig(tc.input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
+			want := without
+			if tc.alias != "" {
+				want = strings.Replace(without, " "+tc.alias+" ", " AS "+tc.alias+" ", 1)
+			}
+			got := FormatSQLWithConfig(tc.input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
+			if got != want {
+				t.Errorf("unexpected format output\n--- got:\n%s\n--- want:\n%s", got, want)
+			}
+		})
+	}
+}

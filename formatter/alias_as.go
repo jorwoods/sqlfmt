@@ -90,6 +90,16 @@ var nonAliasOperatorTypes = map[int]bool{
 	parser.SnowflakeLexerCOLON_COLON: true,
 }
 
+// bracketTypes are the '{' '}' object-literal braces and '[' ']' array
+// literal/subscript brackets. They're never alias candidates; a closing one
+// can still be an alias anchor (see isAliasAnchorToken).
+var bracketTypes = map[int]bool{
+	parser.SnowflakeLexerLCB: true,
+	parser.SnowflakeLexerRCB: true,
+	parser.SnowflakeLexerLSB: true,
+	parser.SnowflakeLexerRSB: true,
+}
+
 func isWordLikeToken(tok antlr.Token) bool {
 	text := strings.TrimSpace(tok.GetText())
 	if text == "" || strings.EqualFold(text, "<EOF>") {
@@ -99,7 +109,7 @@ func isWordLikeToken(tok antlr.Token) bool {
 		return false
 	}
 	ttype := tok.GetTokenType()
-	if clauseTokenTypes[ttype] || nonAliasKeywordTypes[ttype] || nonAliasOperatorTypes[ttype] {
+	if clauseTokenTypes[ttype] || nonAliasKeywordTypes[ttype] || nonAliasOperatorTypes[ttype] || bracketTypes[ttype] {
 		return false
 	}
 	// Join qualifiers (LEFT JOIN, INNER JOIN, ...) precede JOIN itself, not
@@ -114,12 +124,13 @@ func isWordLikeToken(tok antlr.Token) bool {
 
 // isAliasAnchorToken reports whether tok can be the token immediately
 // before an implicit alias -- either a plain word-like token (identifier,
-// literal, ...) or a ')'/END, which are the two ways a SELECT-list
+// literal, ...) or a ')'/'}'/']'/END, which are the ways a SELECT-list
 // expression or a FROM/JOIN table reference can end without a trailing
-// word (a function call, a parenthesized subquery, or a CASE expression).
+// word (a function call, a parenthesized subquery, an object/array literal
+// or subscript, or a CASE expression).
 func isAliasAnchorToken(tok antlr.Token) bool {
 	ttype := tok.GetTokenType()
-	if ttype == parser.SnowflakeLexerRR_BRACKET || ttype == parser.SnowflakeLexerEND {
+	if ttype == parser.SnowflakeLexerRR_BRACKET || ttype == parser.SnowflakeLexerRCB || ttype == parser.SnowflakeLexerRSB || ttype == parser.SnowflakeLexerEND {
 		return true
 	}
 	return isWordLikeToken(tok)
