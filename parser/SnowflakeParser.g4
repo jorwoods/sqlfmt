@@ -4007,8 +4007,36 @@ id_
     | builtin_function
     | unary_or_binary_builtin_function
     | binary_builtin_function
+    | join_side_function
     | binary_or_ternary_builtin_function
     | ternary_builtin_function
+    ;
+
+// A table alias is any id_ except LEFT and RIGHT. They name functions
+// (LEFT(s, n)) and may name columns, but Snowflake bars them as FROM-clause
+// table names/aliases, so excluding them here keeps `t LEFT JOIN u` a join
+// rather than table t aliased LEFT -- without a non-greedy alias, which
+// SLL prediction can't decide.
+// https://docs.snowflake.com/en/sql-reference/reserved-keywords
+table_alias
+    : ID
+    | ID2
+    | DOUBLE_QUOTE_ID
+    | DOUBLE_QUOTE_BLANK
+    | keyword
+    | non_reserved_words
+    | object_type_plural
+    | data_type
+    | builtin_function
+    | unary_or_binary_builtin_function
+    | binary_builtin_function
+    | binary_or_ternary_builtin_function
+    | ternary_builtin_function
+    ;
+
+join_side_function
+    : LEFT
+    | RIGHT
     ;
 
 keyword
@@ -4273,8 +4301,6 @@ binary_builtin_function
     // expr rule use this
     : ifnull = (IFNULL | NVL)
     | GET
-    | LEFT
-    | RIGHT
     | DATE_PART
     | to_date = (TO_DATE | DATE)
     | SPLIT
@@ -4546,7 +4572,7 @@ window_partition_by
 function_call
     : round_expr
     | unary_or_binary_builtin_function LR_BRACKET expr (COMMA expr)* RR_BRACKET
-    | binary_builtin_function LR_BRACKET expr COMMA expr RR_BRACKET
+    | (binary_builtin_function | join_side_function) LR_BRACKET expr COMMA expr RR_BRACKET
     | binary_or_ternary_builtin_function LR_BRACKET expr COMMA expr (COMMA expr)* RR_BRACKET
     | ternary_builtin_function LR_BRACKET expr COMMA expr COMMA expr RR_BRACKET
     | ranking_windowed_function
@@ -4647,18 +4673,21 @@ select_statement
 
 set_operators
     : (UNION ALL? by_name? | EXCEPT | MINUS_ | INTERSECT) select_statement_in_parentheses //EXCEPT and MINUS have same SQL meaning
-    | select_statement_in_parentheses
     ;
 
 by_name
     : BY NAME
     ;
 
+// A WITH clause starts a top-level query (query_statement) or a
+// parenthesized one; it isn't a query body by itself. Allowing a bare
+// with_expression here, plus juxtaposed query bodies in set_operators, made
+// every CTE ambiguous, which SLL prediction can't decide.
 select_statement_in_parentheses
     : LR_BRACKET select_statement_in_parentheses RR_BRACKET
+    | LR_BRACKET with_expression select_statement_in_parentheses RR_BRACKET
     | select_statement_in_parentheses set_operators
     | select_statement
-    | with_expression
     ;
 
 select_optional_clauses
@@ -4715,6 +4744,10 @@ exclude_clause
 
 as_alias
     : AS? alias
+    ;
+
+table_as_alias
+    : AS? table_alias
     ;
 
 expression_elem
@@ -4776,18 +4809,13 @@ table_source_item_joined
     | '(' table_source_item_joined ')' join_clause*
     ;
 
-// Table aliases are non-greedy (as_alias??): a word that could either be the
-// alias or start what follows is taken as what follows. Snowflake bars LEFT,
-// RIGHT, JOIN, USING, etc. as FROM-clause table names/aliases for exactly
-// this ambiguity, so `t LEFT JOIN u` is a join, not table t aliased LEFT.
-// Greedy, LEFT/RIGHT (valid column names, so in id_) were taken as aliases.
 object_ref
-    : object_name at_before? changes? match_recognize? pivot_unpivot? as_alias?? column_list_in_parentheses? sample?
+    : object_name at_before? changes? match_recognize? pivot_unpivot? table_as_alias? column_list_in_parentheses? sample?
     | object_name START WITH predicate CONNECT BY prior_list?
-    | TABLE '(' function_call ')' pivot_unpivot? as_alias?? sample?
+    | TABLE '(' function_call ')' pivot_unpivot? table_as_alias? sample?
     | values_table sample?
-    | LATERAL? '(' subquery ')' pivot_unpivot? as_alias?? column_list_in_parentheses?
-    | LATERAL (flatten_table | splited_table) as_alias??
+    | LATERAL? '(' subquery ')' pivot_unpivot? table_as_alias? column_list_in_parentheses?
+    | LATERAL (flatten_table | splited_table) table_as_alias?
     //| AT id_ PATH?
     //    ('(' FILE_FORMAT ASSOC id_ COMMA pattern_assoc ')')?
     //    as_alias?

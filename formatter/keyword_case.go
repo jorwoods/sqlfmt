@@ -15,15 +15,17 @@ import (
 // such as a column called range) keep their case, as do function names,
 // whose casing is uppercase_functions'. Statements the grammar can't parse
 // are left as written (see forEachTrustedTree).
-func uppercaseKeywords(tokens antlr.TokenStream, tree antlr.Tree, cleanParse bool) {
+func uppercaseKeywords(parsed *parsedSQL) {
 	keywords := keywordTokenTypes()
-	forEachTrustedTree(tokens, tree, cleanParse, func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
+	tokens := parsed.stream
+	parsed.forEachTrustedTree(func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		// parent is passed down rather than read from the token: in the Go
 		// runtime a terminal's GetParent() is the embedded
 		// *antlr.BaseParserRuleContext, not the concrete rule type.
 		var visit func(n antlr.Tree, parent antlr.ParserRuleContext)
 		visit = func(n antlr.Tree, parent antlr.ParserRuleContext) {
-			if _, ok := n.(*parser.Id_Context); ok {
+			switch n.(type) {
+			case *parser.Id_Context, *parser.Table_aliasContext:
 				return // a name, even if it's spelled like a keyword
 			}
 			if term, ok := n.(antlr.TerminalNode); ok {

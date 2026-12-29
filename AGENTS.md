@@ -10,7 +10,7 @@
   - `paren_spacing.go`: Space before `(` after a word, from the parse tree of the rendered output (none for functions, data types, table functions and identifiers; one after other keywords). Shares one parse with `statement_layout.go` via `formatRendered`.
   - `keyword_case.go`: `uppercase_keywords`; keywords are token types whose lexer rule is a literal word (from the generated lexer's literal names), excluding `id_` names and function names.
   - `identifier_case.go`: The `identifier_case` rule; finds identifiers from the parse tree (`id_` nodes that aren't function names).
-  - `parse_scope.go`: `forEachTrustedTree`, which gives tree-driven rules a parse tree they can trust — the whole input's if it parsed cleanly, otherwise each statement re-parsed on its own, skipping ones that don't parse.
+  - `parse_scope.go`: Parsing. `parseScript` parses once, staged for speed (whole script with SLL; else each statement SLL-then-LL; else whole script LL), into a `parsedSQL` whose `forEachTrustedTree` gives tree-driven rules the trees they can trust. `parseRendered` reuses the input's parse for the rendered output by pairing tokens, instead of parsing it again.
   - `comments.go`: Re-inserts every comment, verbatim, into the rendered output as the pipeline's last step (renderers emit no comments). A trailing line comment is anchored to the token before it and stays at the end of that token's line.
   - `tree_render.go`: Prototype parse-tree renderer, not yet used by the formatting pipeline.
   - `guard.go`: `Format`, the checked entry point the CLI uses. It refuses (error, no output) when the input can't be fully tokenized, or when the re-tokenized output's tokens or comments differ from the input beyond what the enabled rules intend.
@@ -21,7 +21,8 @@
   - Generated `.go`/`.interp`/`.tokens` files are gitignored; CI regenerates them from the `.g4` files with ANTLR 4.13.1. Fix grammar bugs in `SnowflakeParser.g4` / `SnowflakeLexer.g4`, then regenerate locally from `parser/` with `uvx --from antlr4-tools antlr4 -v 4.13.1 -Dlanguage=Go -o . SnowflakeLexer.g4 SnowflakeParser.g4` (installs a JRE under `~/.jre` on first run).
   - The `.g4` files are vendored from [antlr/grammars-v4 `sql/snowflake`](https://github.com/antlr/grammars-v4/tree/master/sql/snowflake) at commit `95a79be1`, plus local fixes, each proposed upstream; when an upgrade includes one, drop it from this list:
     - `object_name_or_alias` requires a trailing DOT — [grammars-v4#5338](https://github.com/antlr/grammars-v4/pull/5338)
-    - `object_ref` table aliases are non-greedy (`as_alias??`) — [grammars-v4#5339](https://github.com/antlr/grammars-v4/pull/5339)
+    - `object_ref` table aliases use `table_alias` (any `id_` except LEFT/RIGHT, via the new `join_side_function` rule), so `t LEFT JOIN u` is a join — [grammars-v4#5339](https://github.com/antlr/grammars-v4/pull/5339)
+    - A WITH clause starts only a top-level query or a parenthesized one (no bare `with_expression` query body, no juxtaposed bodies in `set_operators`), removing the CTE ambiguity — upstream PR to be opened
     - `ROWS`/`RANGE` window frames (`window_frame` rules, `FOLLOWING`/`PRECEDING`/`RANGE`/`UNBOUNDED` tokens) — [grammars-v4#5340](https://github.com/antlr/grammars-v4/pull/5340)
     - Bind variables in expressions (`bind_variable`: `:name`, `:1`, `?`; `QUESTION` token) — [grammars-v4#5341](https://github.com/antlr/grammars-v4/pull/5341)
     - No `@` in unquoted identifiers (lexer `ID` rule) — [grammars-v4#5342](https://github.com/antlr/grammars-v4/pull/5342)
@@ -73,6 +74,7 @@
 - **Document new rules**: Any new rules must also be documented in README.md
 - **Bug fixes**: Whenever a bug is fixed, add a regression test to ensure it doesn't come back up.
 - **Never silently change SQL**: A rule that adds, removes or replaces tokens (not just whitespace or case) must declare that change in `normalizeGuardTokens` in `guard.go`; otherwise `Format` will refuse its output. Never weaken the guard to make a refusal go away — fix the rule.
+- **Keep the grammar SLL-friendly**: parsing is fast only when SLL prediction succeeds; a construct SLL can't decide (non-greedy subrules, ambiguous alternatives) sends every statement using it to full LL, hundreds of times slower. Grammar changes must keep `TestSLL_ParsesCommonStatements` and `TestTwoStageParse_MatchesFullLL` passing, and `BenchmarkFormat` shows the cost.
 - **Broad coverage over one-off cases**: When bugs in a rule keep surfacing one at a time, write a broad corpus test of real Snowflake syntax for that rule (see `requireExplicitASCorpus` in `format_test.go`) before fixing, rather than adding cases only for the bug in hand.
 
 ## Self-correction
