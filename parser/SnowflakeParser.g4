@@ -3935,13 +3935,19 @@ unary_or_binary_builtin_function
     | ROUND
     ;
 
+// LEFT and RIGHT are reserved words: they name functions but can't be
+// unquoted identifiers. Kept out of binary_builtin_function (which id_
+// includes) so `t LEFT JOIN u` isn't parsed as table t aliased LEFT.
+reserved_binary_builtin_function
+    : LEFT
+    | RIGHT
+    ;
+
 binary_builtin_function
     // lexer entry of function name which admit 2 parameters
     // expr rule use this
     : ifnull = (IFNULL | NVL)
     | GET
-    | LEFT
-    | RIGHT
     | DATE_PART
     | to_date = (TO_DATE | DATE)
     | SPLIT
@@ -4172,7 +4178,7 @@ over_clause
 function_call
     : round_expr
     | unary_or_binary_builtin_function LR_BRACKET expr (COMMA expr)* RR_BRACKET
-    | binary_builtin_function LR_BRACKET expr COMMA expr RR_BRACKET
+    | (binary_builtin_function | reserved_binary_builtin_function) LR_BRACKET expr COMMA expr RR_BRACKET
     | binary_or_ternary_builtin_function LR_BRACKET expr COMMA expr (COMMA expr)* RR_BRACKET
     | ternary_builtin_function LR_BRACKET expr COMMA expr COMMA expr RR_BRACKET
     | ranking_windowed_function

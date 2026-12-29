@@ -943,6 +943,10 @@ var requireExplicitASCorpus = []struct {
 	{`select a from t1 natural join t2`, nil},
 	{`select a from t1 cross join t2`, nil},
 	{`select a from t1 left outer join t2 on t1.id = t2.id`, nil},
+	{`select a from t1 left join t2 on t1.id = t2.id`, nil},
+	{`select a from t1 right join t2 on t1.id = t2.id`, nil},
+	{`select a from t1 lx left join t2 rx on lx.id = rx.id`, []string{"lx", "rx"}},
+	{`select left(s, 2) l2, right(s, 1) r1 from t`, []string{"l2", "r1"}},
 	// table functions, sampling, pivots
 	{`select f.value fval from t, lateral flatten(input => t.arr) f`, []string{"fval", "f"}},
 	{`select seq4() sq4 from table(generator(rowcount => 10)) g`, []string{"sq4", "g"}},
