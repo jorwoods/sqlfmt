@@ -13,39 +13,48 @@ A future-proof SQL formatter for Snowflake SQL, driven by ANTLR grammar.
 
 ## Formatting Rules and Config
 
-You can enable or disable individual formatting rules via `sqlfmt.yaml`:
+You can enable or disable individual formatting rules via `sqlfmt.yaml`. sqlfmt uses the first config it finds, in this order:
 
-| Rule                           | Config Key                         | Description                                                          |
-|--------------------------------|------------------------------------|----------------------------------------------------------------------|
-| Uppercase Keywords             | `uppercase_keywords`               | Uppercase all SQL keywords                                           |
-| Uppercase Functions            | `uppercase_functions`              | Uppercase all SQL built-in function names                            |
-| Align Clauses                  | `align_clauses`                    | Align major SQL clauses for readability                              |
-| Strip Quotes                   | `strip_quotes`                     | Remove quotes from an identifier only when the bare name is the same identifier: already uppercase (Snowflake resolves bare names as uppercase, so `"USER_ID"` is `USER_ID`), and a single plain identifier — no spaces, symbols, escaped quotes or leading digit, and not a keyword. `"user_id"`, `"Display Name"` and `"SELECT"` stay quoted |
-| Format SELECT List             | `format_select_list`               | Format long SELECT lists vertically and aligned                      |
-| Require Explicit AS            | `require_explicit_as`              | Require all column and table aliases to use the AS keyword. Aliases are found from the grammar; a statement the grammar can't parse is left unchanged |
-| Strip Trailing Whitespace      | `strip_trailing_whitespace`        | Remove trailing spaces and tabs from each line of output             |
-| Normalize Not Equal            | `normalize_not_equal`              | Rewrite `<>` to `!=`                                                 |
-| Normalize Boolean              | `normalize_boolean`                | Normalize boolean literals to a consistent case (e.g. `TRUE`/`FALSE`) |
-| Operator Spacing               | `operator_spacing`                 | Ensure spaces around operators; `false` enables compact mode (`a=b`). Path/cast operators and subscripts are always tight (`v:k`, `x::int`, `arr[0]`) |
-| Blank Lines Between Statements | `blank_lines_between_statements`   | Insert a blank line between SQL statements                           |
-| Newline Before AND/OR          | `newline_before_and_or`            | Place AND/OR at the start of a new line in WHERE/HAVING clauses      |
-| Newline Before JOIN            | `newline_before_join`              | Place each JOIN clause on a new line                                 |
-| Newline Before ON              | `newline_before_on`                | Place the ON condition of a JOIN on a new line                       |
-| Indent CASE WHEN               | `indent_case_when`                 | Place WHEN, ELSE, and END each on their own indented line in CASE expressions |
-| Leading Comma                  | `leading_comma`                    | Place commas at the start of each item line rather than the end of the previous line |
-| Normalize NULL Comparison      | `normalize_null_comparison`        | Rewrite `= NULL` to `IS NULL` and `!= NULL` / `<> NULL` to `IS NOT NULL`            |
-| Trailing Newline               | `trailing_newline`                 | Ensure the output ends with exactly one newline character                            |
-| Newline Before LIMIT/OFFSET    | `newline_before_limit`             | Place LIMIT and OFFSET each on their own line                                        |
-| Normalize Order Direction      | `normalize_order_direction`        | Add explicit `ASC` to every ORDER BY item that has no direction keyword (requires `align_clauses`) |
-| CTE Formatting                 | `cte_formatting`                   | Indent CTE body 2 spaces, place closing `)` on its own line, and add a blank line between CTEs |
-| Leading Comma CTE              | `leading_comma_cte`                | Move the CTE separator comma to the start of the next CTE's line (no-op when `cte_formatting` is enabled) |
-| Remove Redundant Parentheses   | `remove_redundant_parens`          | Remove unnecessary parentheses around simple expressions in WHERE, AND, OR, ON, and HAVING clauses |
-| Newline Before Set Operation   | `newline_before_set_op`            | Place UNION, INTERSECT, and EXCEPT each on their own line                                          |
-| Indent Subquery                | `indent_subquery`                  | Format inline subqueries to multi-line with 2-space indentation per nesting level                  |
-| Newline Before GROUP BY        | `newline_before_group_by`          | Place GROUP BY on its own line                                                                     |
-| Newline Before ORDER BY        | `newline_before_order_by`          | Place ORDER BY on its own line                                                                     |
-| Newline Before HAVING          | `newline_before_having`            | Place HAVING on its own line                                                                       |
-| Inline Override                | `inline_override`                  | Keep simple single-table statements on one line even when other newline rules are enabled; queries with JOINs, CTEs, or a collapsed length over 120 characters are left multi-line |
+1. `--config <path>` (`-c`), if given. No search is done, and a missing or invalid file is an error.
+2. The nearest `sqlfmt.yaml` in the SQL file's directory or its parents, so a project's config applies wherever sqlfmt is run from.
+3. The nearest `sqlfmt.yaml` in the current directory or its parents.
+4. Your user config, `sqlfmt/sqlfmt.yaml` in your user config directory: `~/.config/sqlfmt/sqlfmt.yaml` on Linux (or `$XDG_CONFIG_HOME/sqlfmt/sqlfmt.yaml`), `~/Library/Application Support/sqlfmt/sqlfmt.yaml` on macOS, and `%AppData%\sqlfmt\sqlfmt.yaml` on Windows.
+5. Built-in defaults.
+
+Configs are never merged with each other: the first file found is used, and any rule it doesn't set takes its built-in default (the **Default** column below). Set a rule to `false` to turn off one that defaults to on. An empty `sqlfmt.yaml` means all defaults:
+
+| Rule                           | Config Key                         | Default | Description                                                          |
+|--------------------------------|------------------------------------|---------|----------------------------------------------------------------------|
+| Uppercase Keywords             | `uppercase_keywords`               | `true`  | Uppercase all SQL keywords                                           |
+| Uppercase Functions            | `uppercase_functions`              | `false` | Uppercase all SQL built-in function names                            |
+| Align Clauses                  | `align_clauses`                    | `true`  | Align major SQL clauses for readability                              |
+| Strip Quotes                   | `strip_quotes`                     | `true`  | Remove quotes from an identifier only when the bare name is the same identifier: already uppercase (Snowflake resolves bare names as uppercase, so `"USER_ID"` is `USER_ID`), and a single plain identifier — no spaces, symbols, escaped quotes or leading digit, and not a keyword. `"user_id"`, `"Display Name"` and `"SELECT"` stay quoted |
+| Format SELECT List             | `format_select_list`               | `true`  | Format long SELECT lists vertically and aligned                      |
+| Require Explicit AS            | `require_explicit_as`              | `false` | Require all column and table aliases to use the AS keyword. Aliases are found from the grammar; a statement the grammar can't parse is left unchanged |
+| Strip Trailing Whitespace      | `strip_trailing_whitespace`        | `false` | Remove trailing spaces and tabs from each line of output             |
+| Trailing Semicolon             | `trailing_semicolon`               | `false` | End the output with a single `;` on its own line, replacing any trailing semicolons |
+| Normalize Not Equal            | `normalize_not_equal`              | `false` | Rewrite `<>` to `!=`                                                 |
+| Normalize Boolean              | `normalize_boolean`                | `false` | Normalize boolean literals to a consistent case (e.g. `TRUE`/`FALSE`) |
+| Operator Spacing               | `operator_spacing`                 | `true`  | Ensure spaces around operators; `false` enables compact mode (`a=b`). Path/cast operators and subscripts are always tight (`v:k`, `x::int`, `arr[0]`) |
+| Blank Lines Between Statements | `blank_lines_between_statements`   | `false` | Insert a blank line between SQL statements                           |
+| Newline Before AND/OR          | `newline_before_and_or`            | `false` | Place AND/OR at the start of a new line in WHERE/HAVING clauses      |
+| Newline Before JOIN            | `newline_before_join`              | `false` | Place each JOIN clause on a new line                                 |
+| Newline Before ON              | `newline_before_on`                | `false` | Place the ON condition of a JOIN on a new line                       |
+| Indent CASE WHEN               | `indent_case_when`                 | `false` | Place WHEN, ELSE, and END each on their own indented line in CASE expressions |
+| Leading Comma                  | `leading_comma`                    | `false` | Place commas at the start of each item line rather than the end of the previous line |
+| Normalize NULL Comparison      | `normalize_null_comparison`        | `false` | Rewrite `= NULL` to `IS NULL` and `!= NULL` / `<> NULL` to `IS NOT NULL`            |
+| Trailing Newline               | `trailing_newline`                 | `false` | Ensure the output ends with exactly one newline character                            |
+| Newline Before LIMIT/OFFSET    | `newline_before_limit`             | `false` | Place LIMIT and OFFSET each on their own line                                        |
+| Normalize Order Direction      | `normalize_order_direction`        | `false` | Add explicit `ASC` to every ORDER BY item that has no direction keyword (requires `align_clauses`) |
+| CTE Formatting                 | `cte_formatting`                   | `false` | Indent CTE body 2 spaces, place closing `)` on its own line, and add a blank line between CTEs |
+| Leading Comma CTE              | `leading_comma_cte`                | `false` | Move the CTE separator comma to the start of the next CTE's line (no-op when `cte_formatting` is enabled) |
+| Remove Redundant Parentheses   | `remove_redundant_parens`          | `false` | Remove unnecessary parentheses around simple expressions in WHERE, AND, OR, ON, and HAVING clauses |
+| Newline Before Set Operation   | `newline_before_set_op`            | `false` | Place UNION, INTERSECT, and EXCEPT each on their own line                                          |
+| Indent Subquery                | `indent_subquery`                  | `false` | Format inline subqueries to multi-line with 2-space indentation per nesting level                  |
+| Newline Before GROUP BY        | `newline_before_group_by`          | `false` | Place GROUP BY on its own line                                                                     |
+| Newline Before ORDER BY        | `newline_before_order_by`          | `false` | Place ORDER BY on its own line                                                                     |
+| Newline Before HAVING          | `newline_before_having`            | `false` | Place HAVING on its own line                                                                       |
+| Inline Override                | `inline_override`                  | `false` | Keep simple single-table statements on one line even when other newline rules are enabled; queries with JOINs, CTEs, or a collapsed length over 120 characters are left multi-line |
 
 Example `sqlfmt.yaml`:
 

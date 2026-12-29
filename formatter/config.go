@@ -1,9 +1,13 @@
 package formatter
 
 import (
-	"gopkg.in/yaml.v3"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+
+	"gopkg.in/yaml.v3"
 )
 
 type RulesConfig struct {
@@ -43,26 +47,82 @@ type Config struct {
 	Rules RulesConfig `yaml:"rules"`
 }
 
+// DefaultRules returns the built-in rule settings: what formatting with no
+// config uses, and the value of any rule a config file doesn't set.
+func DefaultRules() RulesConfig {
+	return RulesConfig{
+		UppercaseKeywords: true,
+		AlignClauses:      true,
+		StripQuotes:       true,
+		FormatSelectList:  true,
+		OperatorSpacing:   true,
+	}
+}
+
 // LoadConfig searches for sqlfmt.yaml in the current or parent directories.
+// It returns nil, nil if there is none.
 func LoadConfig() (*Config, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
+	return loadConfigFrom(dir)
+}
+
+// LoadConfigFor finds the sqlfmt.yaml that applies to the SQL file at path,
+// trying in order:
+//
+//  1. the nearest sqlfmt.yaml in the file's directory or its parents, so a
+//     project's config applies wherever sqlfmt is run from;
+//  2. the nearest one in the current directory or its parents (LoadConfig);
+//  3. the user config, sqlfmt/sqlfmt.yaml in os.UserConfigDir (for example
+//     ~/.config/sqlfmt/sqlfmt.yaml on Linux).
+//
+// The first file found is used in full; files are never merged. It returns
+// nil, nil if none is found.
+func LoadConfigFor(path string) (*Config, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if cfg, err := loadConfigFrom(filepath.Dir(abs)); err != nil || cfg != nil {
+		return cfg, err
+	}
+	if cfg, err := LoadConfig(); err != nil || cfg != nil {
+		return cfg, err
+	}
+	userPath, ok := userConfigPath()
+	if !ok {
+		return nil, nil
+	}
+	if _, err := os.Stat(userPath); err != nil {
+		return nil, nil
+	}
+	return readConfig(userPath)
+}
+
+// LoadConfigFile loads the config file at path, with no discovery. A missing
+// or invalid file is an error.
+func LoadConfigFile(path string) (*Config, error) {
+	return readConfig(path)
+}
+
+// userConfigPath returns the user config file's path: sqlfmt/sqlfmt.yaml in
+// os.UserConfigDir. ok is false if the user config directory is unknown.
+func userConfigPath() (path string, ok bool) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(dir, "sqlfmt", "sqlfmt.yaml"), true
+}
+
+// loadConfigFrom loads the nearest sqlfmt.yaml in dir or its parents.
+func loadConfigFrom(dir string) (*Config, error) {
 	for {
 		configPath := filepath.Join(dir, "sqlfmt.yaml")
 		if _, err := os.Stat(configPath); err == nil {
-			f, err := os.Open(configPath)
-			if err != nil {
-				return nil, err
-			}
-			defer f.Close()
-			var cfg Config
-			dec := yaml.NewDecoder(f)
-			if err := dec.Decode(&cfg); err != nil {
-				return nil, err
-			}
-			return &cfg, nil
+			return readConfig(configPath)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -71,4 +131,20 @@ func LoadConfig() (*Config, error) {
 		dir = parent
 	}
 	return nil, nil // not found
+}
+
+// readConfig parses the config file at path. It decodes onto
+// DefaultRules, so a rule the file doesn't set keeps its built-in default;
+// an empty file is all defaults.
+func readConfig(path string) (*Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	cfg := Config{Rules: DefaultRules()}
+	if err := yaml.NewDecoder(f).Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &cfg, nil
 }
