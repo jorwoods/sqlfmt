@@ -13,7 +13,7 @@ A future-proof SQL formatter for Snowflake SQL, driven by ANTLR grammar.
 
 ## Formatting Rules and Config
 
-You can enable or disable individual formatting rules via `sqlfmt.yaml`:
+You can enable or disable individual formatting rules via `sqlfmt.yaml`. sqlfmt uses the nearest `sqlfmt.yaml` in the SQL file's directory or its parents, so a project's config applies wherever sqlfmt is run from. If there is none, it searches from the current directory instead; if that finds none either, built-in defaults are used:
 
 | Rule                           | Config Key                         | Description                                                          |
 |--------------------------------|------------------------------------|----------------------------------------------------------------------|
