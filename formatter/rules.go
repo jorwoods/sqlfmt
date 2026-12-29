@@ -988,7 +988,10 @@ func isWordChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-// spaceBeforeParenKeywords lists SQL keywords that precede ( but are not function calls.
+// spaceBeforeParenKeywords lists SQL keywords that precede ( but are not
+// function calls. It's only the renderers' first guess: for statements the
+// grammar can parse, parenSpacingEdits then sets the spacing from the parse
+// tree. It remains the spacing for statements the grammar can't parse.
 var spaceBeforeParenKeywords = func() map[string]bool {
 	words := []string{
 		"over", "in", "from", "select", "not", "on", "join", "as",

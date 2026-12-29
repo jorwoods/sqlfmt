@@ -99,6 +99,7 @@ rules:
 - Aligns major SQL clauses (SELECT, FROM, WHERE, etc.) for readability.
 - Formats long SELECT lists vertically, with consistent indentation.
 - Strips quotes from identifiers when safe.
+- Spaces parentheses from the grammar: a function, data type, table function or table name hugs its `(` (`sum(a)`, `NUMBER(10, 2)`, `TABLE(FLATTEN(...))`, `t(a INT)`), and a keyword is followed by a space (`EXISTS (`, `VALUES (`, `PRIMARY KEY (`, `CLUSTER BY (`).
 - Designed for Snowflake SQL, but extensible to other dialects with grammar changes.
 
 ## Usage
