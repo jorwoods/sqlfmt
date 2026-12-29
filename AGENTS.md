@@ -10,7 +10,7 @@
   - `keyword_case.go`: `uppercase_keywords`; keywords are token types whose lexer rule is a literal word (from the generated lexer's literal names), excluding `id_` names and function names.
   - `identifier_case.go`: The `identifier_case` rule; finds identifiers from the parse tree (`id_` nodes that aren't function names).
   - `parse_scope.go`: `forEachTrustedTree`, which gives tree-driven rules a parse tree they can trust — the whole input's if it parsed cleanly, otherwise each statement re-parsed on its own, skipping ones that don't parse.
-  - `comments.go`: Re-inserts block and own-line comments, verbatim, into the rendered output as the pipeline's last step (renderers emit no comments). Trailing line comments aren't handled yet.
+  - `comments.go`: Re-inserts block and own-line comments, verbatim, into the rendered output as the pipeline's last step (renderers emit no comments). A trailing line comment is anchored to the token before it and stays at the end of that token's line.
   - `tree_render.go`: Prototype parse-tree renderer, not yet used by the formatting pipeline.
   - `guard.go`: `Format`, the checked entry point the CLI uses. It refuses (error, no output) when the input can't be fully tokenized, or when the re-tokenized output's tokens or comments differ from the input beyond what the enabled rules intend.
   - `subquery_indent.go`: Indents multi-line subqueries (contents 2 past the `(` line, `)` on its own line), always; `indent_subquery` also breaks out one-line ones. Token-based and idempotent.
