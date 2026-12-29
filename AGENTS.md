@@ -6,6 +6,7 @@
 - **cmd/root.go**: Cobra CLI setup. Handles file input/output and invokes the formatter.
 - **formatter/**: Core formatting logic and configuration.
   - `format.go`, `rules.go`, `alias_as.go`, `cte_refactor.go`: Formatting rules and orchestration.
+  - `subquery_indent.go`: Indents multi-line subqueries (contents 2 past the `(` line, `)` on its own line), always; `indent_subquery` also breaks out one-line ones. Token-based and idempotent.
   - `config.go`: Loads/parses `sqlfmt.yaml` config, defines rule toggles.
   - `config_test.go`, `format_test.go`: Unit tests for config and formatting.
 - **parser/**: ANTLR-generated Snowflake SQL grammar, lexer, and parser. Do not edit generated files directly.
