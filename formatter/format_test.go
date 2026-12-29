@@ -940,6 +940,11 @@ var requireExplicitASCorpus = []struct {
 	{`select a from t where x between 1 and 2 and y is not null and z in (1, 2)`, nil},
 	{`select a from t where exists (select 1 from s where s.id = t.id)`, nil},
 	{`select a from t where a is distinct from b`, nil},
+	// window frames
+	{`select sum(a) over (order by b rows between unbounded preceding and current row) running from t`, []string{"running"}},
+	{`select avg(a) over (partition by c order by b rows between 2 preceding and 2 following) mavg from t tf`, []string{"mavg", "tf"}},
+	{`select sum(a) over (order by b rows unbounded preceding) cum, count(*) over (order by ts range between interval '1 day' preceding and current row) per_day from t`, []string{"cum", "per_day"}},
+	{`select range rg, preceding pr, unbounded ub from t`, []string{"rg", "pr", "ub"}},
 	// subqueries and set operations
 	{`select (select max(b) from s) mb, a from t`, []string{"mb"}},
 	{`select a from (select a from t) sub`, []string{"sub"}},
@@ -987,12 +992,11 @@ var requireExplicitASCorpus = []struct {
 }
 
 // requireExplicitASUnparseable is valid Snowflake the grammar can't parse
-// yet (no window frames or bind variables). require_explicit_as
+// yet (no bind variables in expressions). require_explicit_as
 // must leave these statements untouched rather than guess at aliases from
 // an error-recovered parse tree. Move a case to requireExplicitASCorpus
 // once the grammar supports it.
 var requireExplicitASUnparseable = []string{
-	`select sum(a) over (order by b rows between unbounded preceding and current row) running from t`,
 	`select {'k': :v} obj from t`,
 	`select * from t tx where x = :v`,
 }
@@ -1027,7 +1031,7 @@ func TestRequireExplicitAS_Corpus(t *testing.T) {
 // TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements checks that a
 // statement the grammar can't parse doesn't keep AS out of the next one.
 func TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements(t *testing.T) {
-	input := `select sum(a) over (order by b rows between unbounded preceding and current row) r from t; select a ca from t`
+	input := `select * from t tx where x = :v; select a ca from t`
 	without := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
 	want := strings.Replace(without, " ca ", " AS ca ", 1)
 	got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
