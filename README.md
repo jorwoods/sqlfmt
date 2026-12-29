@@ -20,7 +20,7 @@ You can enable or disable individual formatting rules via `sqlfmt.yaml`:
 | Uppercase Keywords             | `uppercase_keywords`               | Uppercase all SQL keywords                                           |
 | Uppercase Functions            | `uppercase_functions`              | Uppercase all SQL built-in function names                            |
 | Align Clauses                  | `align_clauses`                    | Align major SQL clauses for readability                              |
-| Strip Quotes                   | `strip_quotes`                     | Remove quotes from identifiers when safe                             |
+| Strip Quotes                   | `strip_quotes`                     | Remove quotes from an identifier only when the bare name is the same identifier: already uppercase (Snowflake resolves bare names as uppercase, so `"USER_ID"` is `USER_ID`), and a single plain identifier — no spaces, symbols, escaped quotes or leading digit, and not a keyword. `"user_id"`, `"Display Name"` and `"SELECT"` stay quoted |
 | Format SELECT List             | `format_select_list`               | Format long SELECT lists vertically and aligned                      |
 | Require Explicit AS            | `require_explicit_as`              | Require all column and table aliases to use the AS keyword. Aliases are found from the grammar; a statement the grammar can't parse is left unchanged |
 | Strip Trailing Whitespace      | `strip_trailing_whitespace`        | Remove trailing spaces and tabs from each line of output             |

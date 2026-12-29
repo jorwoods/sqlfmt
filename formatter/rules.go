@@ -199,15 +199,46 @@ func uppercaseKeywords(tokens antlr.TokenStream) {
 	       }
 }
 
+// stripQuotesIfSafe removes the quotes from a quoted identifier only when
+// the bare name is the same identifier (see isSafeBareIdentifier).
 func stripQuotesIfSafe(tokens antlr.TokenStream) {
-       for i := 0; i < tokens.Size(); i++ {
-	       tok := tokens.Get(i)
-	       text := tok.GetText()
-	       if len(text) > 1 && text[0] == '"' && text[len(text)-1] == '"' {
-		       unquoted := text[1 : len(text)-1]
-		       tok.(*antlr.CommonToken).SetText(unquoted)
-	       }
-       }
+	for i := 0; i < tokens.Size(); i++ {
+		tok := tokens.Get(i)
+		if tok.GetTokenType() != parser.SnowflakeLexerDOUBLE_QUOTE_ID {
+			continue
+		}
+		text := tok.GetText()
+		if inner := text[1 : len(text)-1]; isSafeBareIdentifier(inner) {
+			tok.(*antlr.CommonToken).SetText(inner)
+		}
+	}
+}
+
+// isSafeBareIdentifier reports whether name, the inside of a quoted
+// identifier, means the same thing written without quotes. Snowflake
+// resolves an unquoted identifier as uppercase, while a quoted one is
+// case-sensitive and may hold characters a bare name can't
+// (https://docs.snowflake.com/en/sql-reference/identifiers-syntax). So name
+// must already be uppercase and must lex, on its own, as a single plain
+// identifier -- which also keeps keywords such as "SELECT" quoted.
+func isSafeBareIdentifier(name string) bool {
+	if name == "" || name != strings.ToUpper(name) {
+		return false
+	}
+	// The vendored lexer's ID rule also accepts '@', which Snowflake only
+	// allows in quoted identifiers (fix proposed in antlr/grammars-v4#5342).
+	if strings.ContainsRune(name, '@') {
+		return false
+	}
+	errs := &syntaxErrorCounter{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lexer := parser.NewSnowflakeLexer(antlr.NewInputStream(name))
+	lexer.RemoveErrorListeners()
+	lexer.AddErrorListener(errs)
+	tok := lexer.NextToken()
+	return errs.count == 0 &&
+		tok.GetTokenType() == parser.SnowflakeLexerID &&
+		tok.GetText() == name &&
+		lexer.NextToken().GetTokenType() == antlr.TokenEOF
 }
 
 // rightAlignClausesWithConfig aligns both clauses and SELECT lists (for both rules enabled)

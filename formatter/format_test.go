@@ -105,8 +105,8 @@ var testCases = []formatTestCase{
        },
        {
 	       name: "strip quotes only",
-	       input: `select "id", "name" from "users"`,
-	       expected: "select id, name from users",
+	       input: `select "id", "name" from "CUSTOMERS"`,
+	       expected: `select "id", "name" from CUSTOMERS`,
 	       rules: RulesConfig{StripQuotes: true},
        },
        {
@@ -117,8 +117,8 @@ var testCases = []formatTestCase{
        },
 	       {
 		       name: "all rules enabled",
-		       input: `select "id", "name", age from "users" where age > 30`,
-		       expected: "SELECT id, name, age\n  FROM users\n WHERE age > 30\n;",
+		       input: `select "id", "FULL_NAME", age from "users" where age > 30`,
+		       expected: "SELECT \"id\", FULL_NAME, age\n  FROM \"users\"\n WHERE age > 30\n;",
 		       rules: RulesConfig{
 			       UppercaseKeywords: true,
 			       AlignClauses:      true,
@@ -1052,4 +1052,53 @@ func TestRequireExplicitAS_UnparseableUntouched(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestStripQuotes_OnlyWhenSafe checks that strip_quotes removes quotes only
+// when the bare name is the same identifier. Snowflake resolves an unquoted
+// identifier as uppercase, so "USER_ID" and USER_ID are the same name, but a
+// lowercase or mixed-case quoted name is case-sensitive, and names with
+// spaces, symbols, escaped quotes, a leading digit, or that are keywords
+// can't be written bare at all.
+// https://docs.snowflake.com/en/sql-reference/identifiers-syntax
+func TestStripQuotes_OnlyWhenSafe(t *testing.T) {
+	for _, tc := range []struct{ quoted, want string }{
+		{`"USER_ID"`, `USER_ID`},
+		{`"_X1"`, `_X1`},
+		{`"A$B"`, `A$B`},
+		{`"user_id"`, `"user_id"`},
+		{`"Mixed"`, `"Mixed"`},
+		{`"1ABC"`, `"1ABC"`},
+		{`"Display Name"`, `"Display Name"`},
+		{`"A-B"`, `"A-B"`},
+		{`"A@B"`, `"A@B"`},
+		{`"a""b"`, `"a""b"`},
+		{`"A""B"`, `"A""B"`},
+		{`""""`, `""""`},
+		{`"IT'S"`, `"IT'S"`},
+		{`"ÉCOLE"`, `"ÉCOLE"`},
+		{`"SELECT"`, `"SELECT"`},
+		{`"FROM"`, `"FROM"`},
+		// keyword-named identifiers stay quoted, even non-reserved ones Snowflake
+		// would accept bare: the grammar can't say where each keyword is
+		// allowed as a name, and keeping the quotes is always correct
+		{`"RANGE"`, `"RANGE"`},
+		{`"NAME"`, `"NAME"`},
+		{`"USERS"`, `"USERS"`},
+		{`"SCH"."My Tbl"."COL"`, `SCH."My Tbl".COL`},
+	} {
+		t.Run(tc.quoted, func(t *testing.T) {
+			input := "select " + tc.quoted + " from t"
+			want := "select " + tc.want + " from t"
+			if got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{StripQuotes: true}}); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+	t.Run("string literals are untouched", func(t *testing.T) {
+		input := `select '"USER_ID"' from t`
+		if got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{StripQuotes: true}}); got != input {
+			t.Errorf("got %q, want %q", got, input)
+		}
+	})
 }
