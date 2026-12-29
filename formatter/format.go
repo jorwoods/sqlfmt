@@ -67,7 +67,7 @@ func lexAndParse(input string) (antlr.TokenStream, antlr.Tree, int) {
 func applyTokenRules(stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int, rules RulesConfig) {
 	// Apply rules in the correct order for combined effects.
 	if rules.UppercaseKeywords {
-		uppercaseKeywords(stream)
+		uppercaseKeywords(stream, tree, syntaxErrors == 0)
 	}
 	if rules.StripQuotes {
 		stripQuotesIfSafe(stream)
