@@ -107,6 +107,7 @@ func TestLoadConfigFor(t *testing.T) {
 
 	t.Run("config next to the file is used when run from elsewhere", func(t *testing.T) {
 		root := t.TempDir()
+		isolateUserConfig(t)
 		writeFile(t, filepath.Join(root, "proj", "sqlfmt.yaml"), projCfg)
 		writeFile(t, filepath.Join(root, "proj", "sql", "q.sql"), "select 1")
 		os.MkdirAll(filepath.Join(root, "elsewhere"), 0o755)
@@ -121,6 +122,7 @@ func TestLoadConfigFor(t *testing.T) {
 	})
 	t.Run("nearest config wins", func(t *testing.T) {
 		root := t.TempDir()
+		isolateUserConfig(t)
 		writeFile(t, filepath.Join(root, "proj", "sqlfmt.yaml"), projCfg)
 		writeFile(t, filepath.Join(root, "proj", "sql", "sqlfmt.yaml"), nestedCfg)
 		writeFile(t, filepath.Join(root, "proj", "sql", "q.sql"), "select 1")
@@ -135,6 +137,7 @@ func TestLoadConfigFor(t *testing.T) {
 	})
 	t.Run("the file's config takes precedence over the working directory's", func(t *testing.T) {
 		root := t.TempDir()
+		isolateUserConfig(t)
 		writeFile(t, filepath.Join(root, "proj", "sqlfmt.yaml"), projCfg)
 		writeFile(t, filepath.Join(root, "proj", "q.sql"), "select 1")
 		writeFile(t, filepath.Join(root, "work", "sqlfmt.yaml"), cwdCfg)
@@ -149,6 +152,7 @@ func TestLoadConfigFor(t *testing.T) {
 	})
 	t.Run("falls back to the working directory when none is near the file", func(t *testing.T) {
 		root := t.TempDir()
+		isolateUserConfig(t)
 		writeFile(t, filepath.Join(root, "loose", "q.sql"), "select 1")
 		writeFile(t, filepath.Join(root, "work", "sqlfmt.yaml"), cwdCfg)
 		chdir(t, filepath.Join(root, "work"))
@@ -162,6 +166,7 @@ func TestLoadConfigFor(t *testing.T) {
 	})
 	t.Run("relative path from inside the project", func(t *testing.T) {
 		root := t.TempDir()
+		isolateUserConfig(t)
 		writeFile(t, filepath.Join(root, "proj", "sqlfmt.yaml"), projCfg)
 		writeFile(t, filepath.Join(root, "proj", "sql", "q.sql"), "select 1")
 		chdir(t, filepath.Join(root, "proj"))
@@ -175,6 +180,7 @@ func TestLoadConfigFor(t *testing.T) {
 	})
 	t.Run("no config anywhere", func(t *testing.T) {
 		root := t.TempDir()
+		isolateUserConfig(t)
 		writeFile(t, filepath.Join(root, "loose", "q.sql"), "select 1")
 		chdir(t, filepath.Join(root, "loose"))
 		cfg, err := LoadConfigFor(filepath.Join(root, "loose", "q.sql"))
@@ -185,4 +191,106 @@ func TestLoadConfigFor(t *testing.T) {
 			t.Errorf("expected no config, got %+v", cfg)
 		}
 	})
+}
+
+// isolateUserConfig points the user config directory at an empty temporary
+// directory, so a real ~/.config/sqlfmt/sqlfmt.yaml can't affect the test,
+// and returns that directory.
+func isolateUserConfig(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	return dir
+}
+
+// TestLoadConfigFor_UserConfig checks that the user config
+// (<user config dir>/sqlfmt/sqlfmt.yaml) is used when no project config is
+// found near the file or the working directory, and never overrides one.
+func TestLoadConfigFor_UserConfig(t *testing.T) {
+	const userCfg = "rules:\n  newline_before_join: true\n"
+	const projCfg = "rules:\n  align_clauses: true\n"
+
+	t.Run("used when there is no project config", func(t *testing.T) {
+		root := t.TempDir()
+		userDir := isolateUserConfig(t)
+		writeFile(t, filepath.Join(userDir, "sqlfmt", "sqlfmt.yaml"), userCfg)
+		writeFile(t, filepath.Join(root, "loose", "q.sql"), "select 1")
+		chdir(t, filepath.Join(root, "loose"))
+		cfg, err := LoadConfigFor(filepath.Join(root, "loose", "q.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg == nil || !cfg.Rules.NewlineBeforeJoin {
+			t.Errorf("expected the user config, got %+v", cfg)
+		}
+	})
+	t.Run("a project config near the file wins", func(t *testing.T) {
+		root := t.TempDir()
+		userDir := isolateUserConfig(t)
+		writeFile(t, filepath.Join(userDir, "sqlfmt", "sqlfmt.yaml"), userCfg)
+		writeFile(t, filepath.Join(root, "proj", "sqlfmt.yaml"), projCfg)
+		writeFile(t, filepath.Join(root, "proj", "q.sql"), "select 1")
+		chdir(t, root)
+		cfg, err := LoadConfigFor(filepath.Join(root, "proj", "q.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg == nil || !cfg.Rules.AlignClauses || cfg.Rules.NewlineBeforeJoin {
+			t.Errorf("expected proj/sqlfmt.yaml, got %+v", cfg)
+		}
+	})
+	t.Run("a config above the working directory wins", func(t *testing.T) {
+		root := t.TempDir()
+		userDir := isolateUserConfig(t)
+		writeFile(t, filepath.Join(userDir, "sqlfmt", "sqlfmt.yaml"), userCfg)
+		writeFile(t, filepath.Join(root, "loose", "q.sql"), "select 1")
+		writeFile(t, filepath.Join(root, "work", "sqlfmt.yaml"), projCfg)
+		chdir(t, filepath.Join(root, "work"))
+		cfg, err := LoadConfigFor(filepath.Join(root, "loose", "q.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg == nil || !cfg.Rules.AlignClauses || cfg.Rules.NewlineBeforeJoin {
+			t.Errorf("expected work/sqlfmt.yaml, got %+v", cfg)
+		}
+	})
+	t.Run("an invalid user config is an error", func(t *testing.T) {
+		root := t.TempDir()
+		userDir := isolateUserConfig(t)
+		writeFile(t, filepath.Join(userDir, "sqlfmt", "sqlfmt.yaml"), "rules: [not, a, map]\n")
+		writeFile(t, filepath.Join(root, "loose", "q.sql"), "select 1")
+		chdir(t, filepath.Join(root, "loose"))
+		if _, err := LoadConfigFor(filepath.Join(root, "loose", "q.sql")); err == nil {
+			t.Error("expected an error for an invalid user config")
+		}
+	})
+}
+
+// TestLoadConfigFile checks that an explicit config path (--config) loads
+// exactly that file, with no discovery, and that a missing or invalid file
+// is an error rather than a silent fallback.
+func TestLoadConfigFile(t *testing.T) {
+	root := t.TempDir()
+	isolateUserConfig(t)
+	writeFile(t, filepath.Join(root, "custom.yaml"), "rules:\n  leading_comma: true\n")
+	writeFile(t, filepath.Join(root, "sqlfmt.yaml"), "rules:\n  align_clauses: true\n")
+	writeFile(t, filepath.Join(root, "bad.yaml"), "rules: [not, a, map]\n")
+	chdir(t, root)
+
+	cfg, err := LoadConfigFile(filepath.Join(root, "custom.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Rules.LeadingComma || cfg.Rules.AlignClauses {
+		t.Errorf("expected custom.yaml only, got %+v", cfg)
+	}
+	if _, err := LoadConfigFile("custom.yaml"); err != nil {
+		t.Errorf("relative path: %v", err)
+	}
+	if _, err := LoadConfigFile(filepath.Join(root, "missing.yaml")); err == nil {
+		t.Error("expected an error for a missing config file")
+	}
+	if _, err := LoadConfigFile(filepath.Join(root, "bad.yaml")); err == nil {
+		t.Error("expected an error for an invalid config file")
+	}
 }
