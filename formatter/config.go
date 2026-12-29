@@ -44,11 +44,34 @@ type Config struct {
 }
 
 // LoadConfig searches for sqlfmt.yaml in the current or parent directories.
+// It returns nil, nil if there is none.
 func LoadConfig() (*Config, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
+	return loadConfigFrom(dir)
+}
+
+// LoadConfigFor finds the sqlfmt.yaml that applies to the SQL file at path:
+// the nearest one in the file's directory or its parents, so a project's
+// config applies wherever sqlfmt is run from. If there is none, it falls
+// back to LoadConfig's search from the current directory. It returns
+// nil, nil if neither finds one.
+func LoadConfigFor(path string) (*Config, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := loadConfigFrom(filepath.Dir(abs))
+	if err != nil || cfg != nil {
+		return cfg, err
+	}
+	return LoadConfig()
+}
+
+// loadConfigFrom loads the nearest sqlfmt.yaml in dir or its parents.
+func loadConfigFrom(dir string) (*Config, error) {
 	for {
 		configPath := filepath.Join(dir, "sqlfmt.yaml")
 		if _, err := os.Stat(configPath); err == nil {

@@ -24,7 +24,7 @@ var rootCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		cfg, err := formatter.LoadConfig()
+		cfg, err := formatter.LoadConfigFor(inputFile)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
 			os.Exit(1)
