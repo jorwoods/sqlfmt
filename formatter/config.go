@@ -41,6 +41,18 @@ type RulesConfig struct {
 	NewlineBeforeOrderBy          bool `yaml:"newline_before_order_by"`
 	NewlineBeforeHaving           bool `yaml:"newline_before_having"`
 	InlineOverride                bool `yaml:"inline_override"`
+	// IdentifierCase recases bare identifiers: "upper", "lower", or
+	// "preserve" (also the default when empty).
+	IdentifierCase                string `yaml:"identifier_case"`
+}
+
+// validate reports a rule value the formatter can't use.
+func (r RulesConfig) validate() error {
+	switch r.IdentifierCase {
+	case "", "preserve", "upper", "lower":
+		return nil
+	}
+	return fmt.Errorf("identifier_case: invalid value %q (want upper, lower or preserve)", r.IdentifierCase)
 }
 
 type Config struct {
@@ -147,6 +159,9 @@ func readConfig(path string) (*Config, error) {
 	defer f.Close()
 	cfg := Config{Rules: DefaultRules()}
 	if err := yaml.NewDecoder(f).Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := cfg.Rules.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &cfg, nil

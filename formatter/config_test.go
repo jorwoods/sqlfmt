@@ -315,3 +315,53 @@ func TestDefaultRules_MatchFormattingWithoutConfig(t *testing.T) {
 		t.Errorf("nil config gave %q, DefaultRules gave %q", got, want)
 	}
 }
+
+// writeConfig writes yaml as sqlfmt.yaml in the working directory for
+// LoadConfig to find, removing it when the test ends.
+func writeConfig(t *testing.T, yaml string) {
+	t.Helper()
+	if err := os.WriteFile("sqlfmt.yaml", []byte(yaml), 0644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+	t.Cleanup(func() { os.Remove("sqlfmt.yaml") })
+}
+
+func TestLoadConfig_IdentifierCase(t *testing.T) {
+	for _, value := range []string{"upper", "lower", "preserve"} {
+		t.Run(value, func(t *testing.T) {
+			writeConfig(t, "rules:\n  identifier_case: "+value+"\n")
+			cfg, err := LoadConfig()
+			if err != nil {
+				t.Fatalf("LoadConfig failed: %v", err)
+			}
+			if cfg.Rules.IdentifierCase != value {
+				t.Errorf("IdentifierCase = %q, want %q", cfg.Rules.IdentifierCase, value)
+			}
+		})
+	}
+	t.Run("absent defaults to preserve", func(t *testing.T) {
+		writeConfig(t, "rules:\n  uppercase_keywords: true\n")
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig failed: %v", err)
+		}
+		if got := cfg.Rules.IdentifierCase; got != "" && got != "preserve" {
+			t.Errorf("IdentifierCase = %q, want preserve", got)
+		}
+		if out := FormatSQLWithConfig("select My_Col from T", cfg); !strings.Contains(out, "My_Col") || !strings.Contains(out, "T") {
+			t.Errorf("identifiers recased with identifier_case absent: %q", out)
+		}
+	})
+	t.Run("invalid value is an error", func(t *testing.T) {
+		writeConfig(t, "rules:\n  identifier_case: camel\n")
+		_, err := LoadConfig()
+		if err == nil {
+			t.Fatal("expected an error for identifier_case: camel")
+		}
+		for _, want := range []string{"identifier_case", "camel", "upper", "lower", "preserve"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q doesn't mention %q", err, want)
+			}
+		}
+	})
+}

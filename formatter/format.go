@@ -35,7 +35,8 @@ func rulesAllDisabled(rules RulesConfig) bool {
 		!rules.NewlineBeforeGroupBy &&
 		!rules.NewlineBeforeOrderBy &&
 		!rules.NewlineBeforeHaving &&
-		!rules.InlineOverride
+		!rules.InlineOverride &&
+		(rules.IdentifierCase == "" || rules.IdentifierCase == "preserve")
 }
 
 func effectiveRules(cfg *Config) RulesConfig {
@@ -87,6 +88,9 @@ func applyTokenRules(stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int
 	if rules.UppercaseFunctions {
 		uppercaseFunctions(stream)
 	}
+	// After uppercase_functions, whose "token before (" heuristic would
+	// otherwise override the casing of names like the table in CREATE TABLE.
+	applyIdentifierCase(stream, tree, syntaxErrors == 0, rules.IdentifierCase)
 	if rules.RemoveRedundantParens {
 		removeRedundantParens(stream)
 	}

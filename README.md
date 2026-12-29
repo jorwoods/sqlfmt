@@ -55,6 +55,7 @@ Configs are never merged with each other: the first file found is used, and any 
 | Newline Before ORDER BY        | `newline_before_order_by`          | `false` | Place ORDER BY on its own line                                                                     |
 | Newline Before HAVING          | `newline_before_having`            | `false` | Place HAVING on its own line                                                                       |
 | Inline Override                | `inline_override`                  | `false` | Keep simple single-table statements on one line even when other newline rules are enabled; queries with JOINs, CTEs, line comments, or a collapsed length over 120 characters are left multi-line. Each statement is judged on its own, and only whitespace between tokens changes, so string literals are untouched |
+| Identifier Case                | `identifier_case`                  | `preserve` | Recase unquoted identifiers: `upper`, `lower`, or `preserve` (default). Snowflake resolves unquoted identifiers case-insensitively, so this never changes meaning. Quoted identifiers (`"MyCol"`) are case-sensitive and never recased, and function names are left to `uppercase_functions`. Statements the grammar can't parse are left as written |
 
 Example `sqlfmt.yaml`:
 
@@ -89,6 +90,7 @@ rules:
   newline_before_order_by: false
   newline_before_having: false
   inline_override: false
+  identifier_case: preserve
 ```
 
 ## Features
