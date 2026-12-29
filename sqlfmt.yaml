@@ -10,6 +10,9 @@ rules:
   strip_trailing_whitespace: true
   normalize_not_equal: true
   operator_spacing: true
+  newline_before_join: true
+  newline_before_on: true
+  newline_before_and_or: true
   blank_lines_between_statements: true
   indent_case_when: true
   leading_comma: false
