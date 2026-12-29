@@ -1666,3 +1666,80 @@ func TestAlterTableLayout(t *testing.T) {
 		}
 	})
 }
+
+// TestUpdateSetLayout checks #13's layout: SET starts its own line,
+// right-aligned with the other clauses, and each further assignment is
+// aligned under the first.
+func TestUpdateSetLayout(t *testing.T) {
+	andOr := alterRules
+	andOr.NewlineBeforeAndOr = true
+	asRules := alterRules
+	asRules.RequireExplicitAS = true
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"several assignments and a WHERE",
+			`update orders set total = total * 1.1, note = 'raised' where region = 'EU' and status = 'open'`,
+			"UPDATE orders\n   SET total = total * 1.1,\n       note = 'raised'\n WHERE region = 'EU'\n   AND status = 'open'", andOr},
+		{"one assignment",
+			`update orders set total = 0`,
+			"UPDATE orders\n   SET total = 0", alterRules},
+		{"alias and FROM",
+			`update orders o set total = s.total, note = 'x' from staging s where o.id = s.id`,
+			"UPDATE orders AS o\n   SET total = s.total,\n       note = 'x'\n  FROM staging AS s\n WHERE o.id = s.id", asRules},
+		{"a comma inside a function call doesn't split",
+			`update t set a = coalesce(b, c), d = 1`,
+			"UPDATE t\n   SET a = coalesce(b, c),\n       d = 1", alterRules},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got := FormatSQLWithConfig(tc.input, cfg)
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again := FormatSQLWithConfig(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+	t.Run("align_clauses off leaves UPDATE on one line", func(t *testing.T) {
+		got := FormatSQLWithConfig(`update t set a = 1, b = 2`, &Config{Rules: RulesConfig{UppercaseKeywords: true, OperatorSpacing: true}})
+		if want := "UPDATE t SET a = 1, b = 2"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+// TestLeadingComma_AlterAndUpdate checks that leading_comma also puts the
+// comma first in ALTER TABLE column lists and UPDATE SET lists, two
+// columns before the items, as it does for SELECT lists.
+func TestLeadingComma_AlterAndUpdate(t *testing.T) {
+	rules := alterRules
+	rules.LeadingComma = true
+	for _, tc := range []struct{ name, input, want string }{
+		{"UPDATE SET",
+			`update orders set total = total * 1.1, note = 'raised', updated = current_date`,
+			"UPDATE orders\n   SET total = total * 1.1\n     , note = 'raised'\n     , updated = current_date"},
+		{"ALTER TABLE ADD",
+			`alter table orders add column a int, b int, c int`,
+			"ALTER TABLE orders\n  ADD COLUMN a INT\n           , b INT\n           , c INT"},
+		{"ALTER TABLE DROP",
+			`alter table orders drop column note, discount`,
+			"ALTER TABLE orders\n  DROP COLUMN note\n            , discount"},
+		{"ALTER TABLE ALTER COLUMN",
+			`alter table orders alter column total set data type number(12,2), note drop not null`,
+			"ALTER TABLE orders\n  ALTER COLUMN total SET DATA TYPE NUMBER(12, 2)\n             , note DROP NOT NULL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: rules}
+			got := FormatSQLWithConfig(tc.input, cfg)
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again := FormatSQLWithConfig(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+}
