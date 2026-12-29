@@ -923,6 +923,9 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 		if strings.ToUpper(text) == "<EOF>" || text == "" {
 			continue
 		}
+		if commentTokenTypes[ttype] {
+			continue // re-inserted by passThroughComments
+		}
 		if ttype == parser.SnowflakeLexerLR_BRACKET {
 			scopeStack = append(scopeStack, statementParens[i])
 		} else if ttype == parser.SnowflakeLexerRR_BRACKET {

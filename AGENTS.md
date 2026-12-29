@@ -6,6 +6,7 @@
 - **cmd/root.go**: Cobra CLI setup. Handles file input/output and invokes the formatter.
 - **formatter/**: Core formatting logic and configuration.
   - `format.go`, `rules.go`, `alias_as.go`: Formatting rules and orchestration (`alias_as.go` is `require_explicit_as`, driven by the parse tree).
+  - `comments.go`: Re-inserts block and own-line comments, verbatim, into the rendered output as the pipeline's last step (renderers emit no comments). Trailing line comments aren't handled yet.
   - `tree_render.go`: Prototype parse-tree renderer, not yet used by the formatting pipeline.
   - `guard.go`: `Format`, the checked entry point the CLI uses. It refuses (error, no output) when the input can't be fully tokenized, or when the re-tokenized output's tokens or comments differ from the input beyond what the enabled rules intend.
   - `subquery_indent.go`: Indents multi-line subqueries (contents 2 past the `(` line, `)` on its own line), always; `indent_subquery` also breaks out one-line ones. Token-based and idempotent.

@@ -39,11 +39,13 @@ func Format(input string, cfg *Config) (string, error) {
 }
 
 // guardItem is one token or comment, with the key it's compared by.
+// start and stop are rune offsets into the lexed text (stop inclusive).
 type guardItem struct {
-	ttype     int
-	key       string
-	text      string
-	line, col int
+	ttype       int
+	key         string
+	text        string
+	line, col   int
+	start, stop int
 }
 
 var commentTokenTypes = map[int]bool{
@@ -65,7 +67,7 @@ func lexForGuard(sql string, rules RulesConfig) (tokens, comments []guardItem, e
 	lexer.RemoveErrorListeners()
 	lexer.AddErrorListener(errs)
 	for tok := lexer.NextToken(); tok.GetTokenType() != antlr.TokenEOF; tok = lexer.NextToken() {
-		item := guardItem{ttype: tok.GetTokenType(), text: tok.GetText(), line: tok.GetLine(), col: tok.GetColumn() + 1}
+		item := guardItem{ttype: tok.GetTokenType(), text: tok.GetText(), line: tok.GetLine(), col: tok.GetColumn() + 1, start: tok.GetStart(), stop: tok.GetStop()}
 		switch {
 		case commentTokenTypes[item.ttype]:
 			lines := strings.Split(item.text, "\n")
@@ -120,7 +122,7 @@ func normalizeGuardTokens(tokens []guardItem, rules RulesConfig) []guardItem {
 			t.ttype, t.key = parser.SnowflakeLexerIS, "IS"
 			out = append(out, t)
 			if tokens[i].ttype != parser.SnowflakeLexerEQ {
-				out = append(out, guardItem{ttype: parser.SnowflakeLexerNOT, key: "NOT", text: "NOT", line: t.line, col: t.col})
+				out = append(out, guardItem{ttype: parser.SnowflakeLexerNOT, key: "NOT", text: "NOT", line: t.line, col: t.col, start: t.start, stop: t.stop})
 			}
 			continue
 		case rules.NormalizeNotEqual && t.ttype == parser.SnowflakeLexerLTGT:

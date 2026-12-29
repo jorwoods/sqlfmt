@@ -123,7 +123,9 @@ $ ./sqlfmt report.sql
 report.sql: refusing to format: comment "-- daily report" at line 1:1 would be dropped
 ```
 
-It also refuses input containing characters the lexer can't tokenize (such as a stray `#`), since those would otherwise be dropped. Because nothing is written on failure, `./sqlfmt f.sql > f.tmp && mv f.tmp f.sql` can't replace a file with altered SQL.
+It also refuses input containing characters the lexer can't tokenize (such as a stray `#`), since those would otherwise be dropped.
+
+**Comments pass through unmodified.** A comment on its own line stays on its own line, indented to the code that follows it. A block comment beside code stays just before the token it preceded. Line comments that follow code on the same line (`select a, -- note`) aren't supported yet, so input containing one is refused rather than formatted without it. Because nothing is written on failure, `./sqlfmt f.sql > f.tmp && mv f.tmp f.sql` can't replace a file with altered SQL.
 
 ### As a Library
 
