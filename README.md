@@ -13,7 +13,15 @@ A future-proof SQL formatter for Snowflake SQL, driven by ANTLR grammar.
 
 ## Formatting Rules and Config
 
-You can enable or disable individual formatting rules via `sqlfmt.yaml`. sqlfmt uses the nearest `sqlfmt.yaml` in the SQL file's directory or its parents, so a project's config applies wherever sqlfmt is run from. If there is none, it searches from the current directory instead; if that finds none either, built-in defaults are used:
+You can enable or disable individual formatting rules via `sqlfmt.yaml`. sqlfmt uses the first config it finds, in this order:
+
+1. `--config <path>` (`-c`), if given. No search is done, and a missing or invalid file is an error.
+2. The nearest `sqlfmt.yaml` in the SQL file's directory or its parents, so a project's config applies wherever sqlfmt is run from.
+3. The nearest `sqlfmt.yaml` in the current directory or its parents.
+4. Your user config, `sqlfmt/sqlfmt.yaml` in your user config directory: `~/.config/sqlfmt/sqlfmt.yaml` on Linux (or `$XDG_CONFIG_HOME/sqlfmt/sqlfmt.yaml`), `~/Library/Application Support/sqlfmt/sqlfmt.yaml` on macOS, and `%AppData%\sqlfmt\sqlfmt.yaml` on Windows.
+5. Built-in defaults.
+
+The file found is used in full; configs are never merged, so a rule missing from it is off:
 
 | Rule                           | Config Key                         | Description                                                          |
 |--------------------------------|------------------------------------|----------------------------------------------------------------------|

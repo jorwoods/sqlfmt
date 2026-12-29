@@ -11,6 +11,10 @@ import (
 // Version is set at build time via -ldflags.
 var Version = "dev"
 
+// configPath is the --config flag: a config file to use instead of
+// discovering one.
+var configPath string
+
 var rootCmd = &cobra.Command{
 	Use:     "sqlfmt [file]",
 	Short:   "Formats Snowflake SQL according to your style guide",
@@ -24,7 +28,12 @@ var rootCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		cfg, err := formatter.LoadConfigFor(inputFile)
+		var cfg *formatter.Config
+		if configPath != "" {
+			cfg, err = formatter.LoadConfigFile(configPath)
+		} else {
+			cfg, err = formatter.LoadConfigFor(inputFile)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
 			os.Exit(1)
@@ -33,6 +42,11 @@ var rootCmd = &cobra.Command{
 		result := formatter.FormatSQLWithConfig(string(data), cfg)
 		fmt.Println(result)
 	},
+}
+
+func init() {
+	rootCmd.Flags().StringVarP(&configPath, "config", "c", "",
+		"config file to use instead of searching for sqlfmt.yaml near the file, the working directory, and the user config directory")
 }
 
 func Execute() {

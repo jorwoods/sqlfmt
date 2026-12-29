@@ -52,7 +52,7 @@
 - **Spaces only**: No tabs for indentation or alignment (enforced by `.editorconfig`).
 - **Conventional Commits**: All commit messages must follow [Conventional Commits](https://www.conventionalcommits.org/) style.
 - **Rule changes**: Every new formatting rule must have a config entry, code, tests, and documentation.
-- **Config loader**: Searches up the directory tree for `sqlfmt.yaml`, starting from the SQL file's directory (`LoadConfigFor`), then from the working directory.
+- **Config loader**: `--config` (`LoadConfigFile`) wins outright. Otherwise `LoadConfigFor` searches up the directory tree for `sqlfmt.yaml` from the SQL file's directory, then from the working directory, then tries the user config (`sqlfmt/sqlfmt.yaml` in `os.UserConfigDir`). The first file found is used in full, never merged. Config tests must call `isolateUserConfig` so a real user config can't affect them.
 - **User-facing features**: Must be documented in `README.md`.
 - **Tests required**: All new features must have corresponding tests.
 - **Grammar-driven**: No hand-maintained keyword lists; always use the grammar.
