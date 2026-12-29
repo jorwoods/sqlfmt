@@ -1052,6 +1052,66 @@ var testCases = []formatTestCase{
 		rules:    RulesConfig{OperatorSpacing: true, AlignClauses: true, FormatSelectList: true, UppercaseKeywords: true, TrailingSemicolon: true, NormalizeOrderDirection: true},
 	},
 	{
+		name:     "identifier_case: upper recases bare identifiers, including keyword-named columns, but not quoted names",
+		input:    `select My_Col, t.Col c2, range, "Quoted" q from Db.Sch.Tbl tx where Tx.Id = 1`,
+		expected: `select MY_COL, T.COL C2, RANGE, "Quoted" Q from DB.SCH.TBL TX where TX.ID = 1`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "upper"},
+	},
+	{
+		name:     "identifier_case: lower recases bare identifiers, including keyword-named columns, but not quoted names",
+		input:    `select My_Col, t.Col c2, RANGE, "Quoted" q from Db.Sch.Tbl tx where Tx.Id = 1`,
+		expected: `select my_col, t.col c2, range, "Quoted" q from db.sch.tbl tx where tx.id = 1`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
+	},
+	{
+		name:     "identifier_case: preserve leaves identifiers as written",
+		input:    `select My_Col from Db.Sch.Tbl`,
+		expected: `select My_Col from Db.Sch.Tbl`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "preserve"},
+	},
+	{
+		name:     "identifier_case: function names are left to uppercase_functions, qualifiers are recased",
+		input:    `select My_Udf(X), Sum(A) Total, Db.Sch.Fn(1) from T`,
+		expected: `select My_Udf(x), Sum(a) total, db.sch.Fn(1) from t`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
+	},
+	{
+		name:     "identifier_case: DDL object and column names are recased",
+		input:    `create table My_Tbl (Col_A int)`,
+		expected: `create table MY_TBL(COL_A int)`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "upper"},
+	},
+	{
+		name:     "identifier_case: procedure and function names in CALL and CREATE FUNCTION are left alone",
+		input:    `call My_Proc(X); create function My_Fn(X int) returns int as 'X + 1'`,
+		expected: "call My_Proc(x)\n;\ncreate function My_Fn(x int) returns int as 'X + 1'",
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
+	},
+	{
+		name:     "identifier_case: the PIVOT aggregate is a function name",
+		input:    `select a from T pivot (Sum(Amt) for Mon in ('JAN')) P`,
+		expected: `select a from t pivot(Sum(amt) for mon in ('JAN')) p`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
+	},
+	{
+		name:     "identifier_case: strings and literals are untouched",
+		input:    `select 'Mixed Str', True, Null from T`,
+		expected: `select 'Mixed Str', True, Null from t`,
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
+	},
+	{
+		name:     "identifier_case: combined with uppercase_keywords and uppercase_functions, identifiers follow identifier_case",
+		input:    `select My_Udf(X) from T where X in (1)`,
+		expected: `SELECT MY_UDF(x) FROM t WHERE x IN (1)`,
+		rules:    RulesConfig{OperatorSpacing: true, UppercaseKeywords: true, UppercaseFunctions: true, IdentifierCase: "lower"},
+	},
+	{
+		name:     "identifier_case: a statement the grammar can't parse is left as written, later ones are recased",
+		input:    `select count(*) from identifier('T') Tx; select A from B`,
+		expected: "select count(*) from identifier('T') Tx\n;\nselect a from b",
+		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
+	},
+	{
 		name:     "operator_spacing: positional bind variables are spaced like any value",
 		input:    `select * from t where a = ? and b in (?, ?)`,
 		expected: "select * from t where a = ? and b in (?, ?)",
@@ -1480,5 +1540,28 @@ func TestFormat_PassesThroughBlockAndOwnLineComments(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestParse_LocalGrammarFixes checks that statements depending on each local
+// grammar fix (listed in AGENTS.md, each proposed upstream) parse cleanly.
+func TestParse_LocalGrammarFixes(t *testing.T) {
+	for _, input := range []string{
+		// object_ref table aliases are non-greedy (grammars-v4#5339)
+		`select a from t left join u on t.id = u.id`,
+		// window frames (grammars-v4#5340)
+		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
+		// bind variables (grammars-v4#5341)
+		`select * from t where a = ? and b = :name and c = :1`,
+		// no '@' in unquoted identifiers (grammars-v4#5342)
+		`list@mystage`,
+		`copy into t from@mystage`,
+		`select "a@b" from t`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			if _, _, syntaxErrors := lexAndParse(input); syntaxErrors > 0 {
+				t.Errorf("got %d syntax error(s)", syntaxErrors)
+			}
+		})
 	}
 }
