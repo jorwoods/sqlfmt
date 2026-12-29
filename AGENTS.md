@@ -5,10 +5,13 @@
 - **main.go**: CLI entry point. Runs `cmd.Execute()`.
 - **cmd/root.go**: Cobra CLI setup. Handles file input/output and invokes the formatter.
 - **formatter/**: Core formatting logic and configuration.
-  - `format.go`, `rules.go`, `alias_as.go`, `cte_refactor.go`: Formatting rules and orchestration.
+  - `format.go`, `rules.go`, `alias_as.go`: Formatting rules and orchestration (`alias_as.go` is `require_explicit_as`, driven by the parse tree).
+  - `comments.go`: Re-inserts block and own-line comments, verbatim, into the rendered output as the pipeline's last step (renderers emit no comments). Trailing line comments aren't handled yet.
+  - `tree_render.go`: Prototype parse-tree renderer, not yet used by the formatting pipeline.
+  - `guard.go`: `Format`, the checked entry point the CLI uses. It refuses (error, no output) when the input can't be fully tokenized, or when the re-tokenized output's tokens or comments differ from the input beyond what the enabled rules intend.
   - `subquery_indent.go`: Indents multi-line subqueries (contents 2 past the `(` line, `)` on its own line), always; `indent_subquery` also breaks out one-line ones. Token-based and idempotent.
   - `config.go`: Loads/parses `sqlfmt.yaml` config, defines rule toggles.
-  - `config_test.go`, `format_test.go`: Unit tests for config and formatting.
+  - `config_test.go`, `format_test.go`: Unit tests for config, formatting and the guard. `zzz_tree_debug_test.go` prints `tree_render.go` output for inspection.
 - **parser/**: ANTLR-generated Snowflake SQL grammar, lexer, and parser. Do not edit generated files directly.
   - Generated `.go`/`.interp`/`.tokens` files are gitignored; CI regenerates them from the `.g4` files with ANTLR 4.13.1. Fix grammar bugs in `SnowflakeParser.g4` / `SnowflakeLexer.g4`, then regenerate locally from `parser/` with `uvx --from antlr4-tools antlr4 -v 4.13.1 -Dlanguage=Go -o . SnowflakeLexer.g4 SnowflakeParser.g4` (installs a JRE under `~/.jre` on first run).
   - The `.g4` files are vendored from [antlr/grammars-v4 `sql/snowflake`](https://github.com/antlr/grammars-v4/tree/master/sql/snowflake) at commit `95a79be1`, plus local fixes, each proposed upstream; when an upgrade includes one, drop it from this list:
@@ -62,6 +65,7 @@
 - **Token stream only:** All new formatting rules must operate directly on the token stream, not on an intermediate string representation. This ensures grammar-driven, robust, and future-proof formatting.
 - **Document new rules**: Any new rules must also be documented in README.md
 - **Bug fixes**: Whenever a bug is fixed, add a regression test to ensure it doesn't come back up.
+- **Never silently change SQL**: A rule that adds, removes or replaces tokens (not just whitespace or case) must declare that change in `normalizeGuardTokens` in `guard.go`; otherwise `Format` will refuse its output. Never weaken the guard to make a refusal go away — fix the rule.
 - **Broad coverage over one-off cases**: When bugs in a rule keep surfacing one at a time, write a broad corpus test of real Snowflake syntax for that rule (see `requireExplicitASCorpus` in `format_test.go`) before fixing, rather than adding cases only for the bug in hand.
 
 ## Self-correction

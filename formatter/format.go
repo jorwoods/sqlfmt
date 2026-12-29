@@ -146,6 +146,8 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 	if rules.BlankLinesBetweenStatements {
 		result = blankLinesBetweenStatements(result)
 	}
+	// Last, so no pass that rewrites the rendered text can touch a comment.
+	result = passThroughComments(input, result, rules)
 	if rules.TrailingNewline {
 		result = ensureTrailingNewline(result)
 	}

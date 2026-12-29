@@ -39,7 +39,14 @@ var rootCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		result := formatter.FormatSQLWithConfig(string(data), cfg)
+		// Format refuses rather than emit SQL that differs from the input;
+		// print nothing to stdout then, so a redirect can't overwrite a file
+		// with corrupted SQL.
+		result, err := formatter.Format(string(data), cfg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", inputFile, err)
+			os.Exit(1)
+		}
 		fmt.Println(result)
 	},
 }
