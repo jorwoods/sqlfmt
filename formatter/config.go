@@ -1,7 +1,9 @@
 package formatter
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -43,6 +45,18 @@ type RulesConfig struct {
 
 type Config struct {
 	Rules RulesConfig `yaml:"rules"`
+}
+
+// DefaultRules returns the built-in rule settings: what formatting with no
+// config uses, and the value of any rule a config file doesn't set.
+func DefaultRules() RulesConfig {
+	return RulesConfig{
+		UppercaseKeywords: true,
+		AlignClauses:      true,
+		StripQuotes:       true,
+		FormatSelectList:  true,
+		OperatorSpacing:   true,
+	}
 }
 
 // LoadConfig searches for sqlfmt.yaml in the current or parent directories.
@@ -119,15 +133,17 @@ func loadConfigFrom(dir string) (*Config, error) {
 	return nil, nil // not found
 }
 
-// readConfig parses the config file at path.
+// readConfig parses the config file at path. It decodes onto
+// DefaultRules, so a rule the file doesn't set keeps its built-in default;
+// an empty file is all defaults.
 func readConfig(path string) (*Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var cfg Config
-	if err := yaml.NewDecoder(f).Decode(&cfg); err != nil {
+	cfg := Config{Rules: DefaultRules()}
+	if err := yaml.NewDecoder(f).Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &cfg, nil
