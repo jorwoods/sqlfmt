@@ -1823,3 +1823,42 @@ func TestFormat_PassesThroughTrailingLineComments(t *testing.T) {
 		}
 	}
 }
+
+// TestSelectList_TrailingComma checks that a trailing comma in a SELECT list
+// (`select a, b, from t`, which Snowflake allows) is kept, that a SELECT
+// with no FROM isn't followed by a stray SELECT, and that text before the
+// SELECT (CREATE VIEW ... AS) stays before it.
+func TestSelectList_TrailingComma(t *testing.T) {
+	selectOnly := RulesConfig{OperatorSpacing: true, FormatSelectList: true}
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"short list before FROM", `select 1 as c, 2 as d, from t`, "SELECT 1 AS c, 2 AS d,\n  FROM t", alterRules},
+		{"vertical list before FROM", `select a, b, c, d, from t`, "SELECT a,\n       b,\n       c,\n       d,\n  FROM t", alterRules},
+		{"no FROM, trailing comma", `select 1 as c, 2 as d,`, "SELECT 1 AS c, 2 AS d,", alterRules},
+		{"no FROM", `select 1 as c, 2 as d`, "SELECT 1 AS c, 2 AS d", alterRules},
+		{"CREATE VIEW", `create view vc as select 1 as c, 2 as d,;`, "CREATE VIEW vc AS\nSELECT 1 AS c, 2 AS d,\n;", alterRules},
+		{"CREATE VIEW, select-list-only renderer keeps the statement in order", `create view vc as select 1 as c, 2 as d,;`, "create view vc as\nselect 1 as c, 2 as d,\n;", selectOnly},
+		{"select-list-only renderer keeps a trailing comma", `select a, b, c, d, from t`, "select a,\n       b,\n       c,\n       d,\nfrom t", selectOnly},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FormatSQLWithConfig(tc.input, &Config{Rules: tc.rules}); got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+		})
+	}
+	for _, input := range []string{
+		`select 1 as c, 2 as d, from t`, `select a, b, c, d, from t`, `select 1 as c, 2 as d,`, `create view vc as select 1 as c, 2 as d,;`,
+		// formatSelectListOnly used to emit a subquery's SELECT before the text preceding it
+		`select a from (select b from t) s`, `select a, b, c, d from t where x in (select y from u)`,
+	} {
+		for name, rules := range guardRendererConfigs {
+			t.Run("Format/"+name+"/"+input, func(t *testing.T) {
+				if _, err := Format(input, &Config{Rules: rules}); err != nil {
+					t.Errorf("Format refused: %v", err)
+				}
+			})
+		}
+	}
+}
