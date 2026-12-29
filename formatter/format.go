@@ -125,7 +125,7 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 		result = applyLeadingCommasCTE(result)
 	}
 	if rules.InlineOverride {
-		result = inlineSimpleStatements(result)
+		result = inlineSimpleStatements(result, operatorSpacingEnabled(&Config{Rules: rules}))
 	}
 	if rules.IndentSubquery {
 		result = indentSubqueries(result)

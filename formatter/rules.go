@@ -2,6 +2,7 @@ package formatter
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 	"github.com/jorwoods/sqlfmt/parser"
@@ -2020,44 +2021,103 @@ func ensureTrailingNewline(sql string) string {
 
 const inlineMaxLength = 120
 
-// inlineSimpleStatements collapses multi-line SQL statements back to a single
-// line when they have no JOINs, no CTEs, and the collapsed line stays under
-// inlineMaxLength characters. Statements that exceed the threshold or contain
-// JOINs/CTEs are left unchanged, allowing other formatting rules to apply.
-// Running before indentSubqueries ensures simple subquery content is already
-// on one line when the subquery formatter picks it up.
-func inlineSimpleStatements(sql string) string {
-	blocks := strings.Split(sql, "\n\n")
-	for i, block := range blocks {
-		blocks[i] = maybeInlineBlock(block)
+// inlineSimpleStatements puts each simple statement in sql back on one line:
+// one with no JOIN, not a CTE, and no line comment (which would swallow the
+// code after it), whose single-line form is at most inlineMaxLength
+// characters. Statements are found by their ';' tokens, so each is judged on
+// its own. Only the whitespace between tokens changes -- a line break becomes
+// a space or nothing, by joinTokens' spacing rules -- so string literals and
+// the ';' line are untouched. Running before indentSubqueries ensures simple
+// subquery content is already on one line when the subquery formatter
+// picks it up.
+func inlineSimpleStatements(sql string, operatorSpacing bool) string {
+	errs := &syntaxErrorCounter{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lexer := parser.NewSnowflakeLexer(antlr.NewInputStream(sql))
+	lexer.RemoveErrorListeners()
+	lexer.AddErrorListener(errs)
+	var statements [][]antlr.Token
+	var current []antlr.Token
+	for tok := lexer.NextToken(); tok.GetTokenType() != antlr.TokenEOF; tok = lexer.NextToken() {
+		if tok.GetTokenType() == parser.SnowflakeLexerSEMI {
+			statements = append(statements, current)
+			current = nil
+			continue
+		}
+		current = append(current, tok)
 	}
-	return strings.Join(blocks, "\n\n")
-}
+	statements = append(statements, current)
+	if errs.count > 0 {
+		return sql
+	}
 
-func maybeInlineBlock(block string) string {
-	if !strings.Contains(block, "\n") {
-		return block
+	type replacement struct {
+		start, stop int // rune offsets, stop inclusive
+		text        string
 	}
-	upper := strings.ToUpper(block)
-	// Don't inline multi-table queries.
-	for _, w := range strings.Fields(upper) {
-		if w == "JOIN" {
-			return block
+	var replacements []replacement
+	for _, stmt := range statements {
+		stmt = trimWhitespaceTokens(stmt)
+		if len(stmt) == 0 {
+			continue
+		}
+		if text, ok := inlineStatement(stmt, operatorSpacing); ok {
+			replacements = append(replacements, replacement{stmt[0].GetStart(), stmt[len(stmt)-1].GetStop(), text})
 		}
 	}
-	// Don't inline CTEs.
-	if strings.HasPrefix(strings.TrimSpace(upper), "WITH ") {
-		return block
+	runes := []rune(sql)
+	for i := len(replacements) - 1; i >= 0; i-- {
+		r := replacements[i]
+		runes = append(runes[:r.start], append([]rune(r.text), runes[r.stop+1:]...)...)
 	}
-	trailingNewline := strings.HasSuffix(block, "\n")
-	collapsed := strings.Join(strings.Fields(block), " ")
-	if len(collapsed) > inlineMaxLength {
-		return block
+	return string(runes)
+}
+
+// inlineStatement returns stmt (its tokens, with no leading or trailing
+// whitespace) on one line, if it's simple enough and spans several lines.
+func inlineStatement(stmt []antlr.Token, operatorSpacing bool) (string, bool) {
+	if stmt[0].GetTokenType() == parser.SnowflakeLexerWITH {
+		return "", false
 	}
-	if trailingNewline {
-		collapsed += "\n"
+	var b strings.Builder
+	changed := false
+	for k, tok := range stmt {
+		switch tok.GetTokenType() {
+		case parser.SnowflakeLexerJOIN, parser.SnowflakeLexerLINE_COMMENT, parser.SnowflakeLexerLINE_COMMENT_2:
+			return "", false
+		}
+		text := tok.GetText()
+		if isWhitespaceToken(tok) && strings.ContainsAny(text, "\r\n") {
+			// trimmed, so a whitespace token always has neighbours
+			prev, next := stmt[k-1].GetText(), stmt[k+1].GetText()
+			if joinTokens([]string{prev, next}, operatorSpacing) != prev+next {
+				b.WriteString(" ")
+			}
+			changed = true
+			continue
+		}
+		b.WriteString(text)
 	}
-	return collapsed
+	if !changed || utf8.RuneCountInString(b.String()) > inlineMaxLength {
+		return "", false
+	}
+	return b.String(), true
+}
+
+// isWhitespaceToken reports whether tok is hidden-channel whitespace (not a
+// comment).
+func isWhitespaceToken(tok antlr.Token) bool {
+	return tok.GetChannel() != antlr.TokenDefaultChannel && strings.TrimSpace(tok.GetText()) == ""
+}
+
+// trimWhitespaceTokens drops whitespace tokens from both ends of tokens.
+func trimWhitespaceTokens(tokens []antlr.Token) []antlr.Token {
+	for len(tokens) > 0 && isWhitespaceToken(tokens[0]) {
+		tokens = tokens[1:]
+	}
+	for len(tokens) > 0 && isWhitespaceToken(tokens[len(tokens)-1]) {
+		tokens = tokens[:len(tokens)-1]
+	}
+	return tokens
 }
 
 // extractBalancedContent returns the text between the '(' at openIdx and its

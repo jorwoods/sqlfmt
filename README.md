@@ -54,7 +54,7 @@ Configs are never merged with each other: the first file found is used, and any 
 | Newline Before GROUP BY        | `newline_before_group_by`          | `false` | Place GROUP BY on its own line                                                                     |
 | Newline Before ORDER BY        | `newline_before_order_by`          | `false` | Place ORDER BY on its own line                                                                     |
 | Newline Before HAVING          | `newline_before_having`            | `false` | Place HAVING on its own line                                                                       |
-| Inline Override                | `inline_override`                  | `false` | Keep simple single-table statements on one line even when other newline rules are enabled; queries with JOINs, CTEs, or a collapsed length over 120 characters are left multi-line |
+| Inline Override                | `inline_override`                  | `false` | Keep simple single-table statements on one line even when other newline rules are enabled; queries with JOINs, CTEs, line comments, or a collapsed length over 120 characters are left multi-line. Each statement is judged on its own, and only whitespace between tokens changes, so string literals are untouched |
 
 Example `sqlfmt.yaml`:
 
