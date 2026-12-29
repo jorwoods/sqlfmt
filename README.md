@@ -25,7 +25,7 @@ Configs are never merged with each other: the first file found is used, and any 
 
 | Rule                           | Config Key                         | Default | Description                                                          |
 |--------------------------------|------------------------------------|---------|----------------------------------------------------------------------|
-| Uppercase Keywords             | `uppercase_keywords`               | `true`  | Uppercase all SQL keywords                                           |
+| Uppercase Keywords             | `uppercase_keywords`               | `true`  | Uppercase every SQL keyword, as defined by the grammar. A keyword used as a name (a column called `range`) keeps its case, function names are left to `uppercase_functions`, and statements the grammar can't parse are left as written |
 | Uppercase Functions            | `uppercase_functions`              | `false` | Uppercase all SQL built-in function names                            |
 | Align Clauses                  | `align_clauses`                    | `true`  | Align major SQL clauses for readability                              |
 | Strip Quotes                   | `strip_quotes`                     | `true`  | Remove quotes from an identifier only when the bare name is the same identifier: already uppercase (Snowflake resolves bare names as uppercase, so `"USER_ID"` is `USER_ID`), and a single plain identifier — no spaces, symbols, escaped quotes or leading digit, and not a keyword. `"user_id"`, `"Display Name"` and `"SELECT"` stay quoted |

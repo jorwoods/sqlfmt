@@ -140,65 +140,6 @@ var setOperationTypes = map[int]bool{
 	parser.SnowflakeLexerEXCEPT:    true,
 }
 
-func isKeyword(token antlr.Token) bool {
-	if clauseTokenTypes[token.GetTokenType()] {
-		return true
-	}
-	ttype := token.GetTokenType()
-	switch ttype {
-	case parser.SnowflakeLexerAS,
-		parser.SnowflakeLexerAND,
-		parser.SnowflakeLexerOR,
-		parser.SnowflakeLexerIN,
-		parser.SnowflakeLexerCASE,
-		parser.SnowflakeLexerWHEN,
-		parser.SnowflakeLexerTHEN,
-		parser.SnowflakeLexerELSE,
-		parser.SnowflakeLexerEND,
-		parser.SnowflakeLexerJOIN,
-		parser.SnowflakeLexerINNER,
-		parser.SnowflakeLexerLEFT,
-		parser.SnowflakeLexerRIGHT,
-		parser.SnowflakeLexerFULL,
-		parser.SnowflakeLexerCROSS,
-		parser.SnowflakeLexerOUTER,
-		parser.SnowflakeLexerNATURAL,
-		parser.SnowflakeLexerON,
-		parser.SnowflakeLexerIS,
-		parser.SnowflakeLexerNOT,
-		parser.SnowflakeLexerBY,
-		parser.SnowflakeLexerLIMIT,
-		parser.SnowflakeLexerOFFSET,
-		parser.SnowflakeLexerASC,
-		parser.SnowflakeLexerDESC,
-		parser.SnowflakeLexerDISTINCT,
-		parser.SnowflakeLexerUNION,
-		parser.SnowflakeLexerINTERSECT,
-		parser.SnowflakeLexerEXCEPT,
-		parser.SnowflakeLexerALL,
-		parser.SnowflakeLexerWITH,
-		parser.SnowflakeLexerCREATE,
-		parser.SnowflakeLexerREPLACE,
-		parser.SnowflakeLexerTABLE,
-		parser.SnowflakeLexerTEMPORARY,
-		parser.SnowflakeLexerTEMP,
-		parser.SnowflakeLexerTRANSIENT,
-		parser.SnowflakeLexerIF,
-		parser.SnowflakeLexerEXISTS,
-		parser.SnowflakeLexerOVER:
-		return true
-	}
-	return false
-}
-
-func uppercaseKeywords(tokens antlr.TokenStream) {
-	       for i := 0; i < tokens.Size(); i++ {
-		       tok := tokens.Get(i)
-		       if isKeyword(tok) {
-			       tok.(*antlr.CommonToken).SetText(strings.ToUpper(tok.GetText()))
-		       }
-	       }
-}
 
 // stripQuotesIfSafe removes the quotes from a quoted identifier only when
 // the bare name is the same identifier (see isSafeBareIdentifier).

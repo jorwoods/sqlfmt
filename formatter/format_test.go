@@ -880,7 +880,7 @@ var testCases = []formatTestCase{
 	{
 		name:     "qualify: ORDER BY inside window OVER() clause is not a clause boundary",
 		input:    `select id from t qualify row_number() over (partition by coalesce(a,b) order by c) = 1`,
-		expected: "SELECT id\n  FROM t\n QUALIFY row_number() OVER (partition BY coalesce(a, b) ORDER BY c) = 1",
+		expected: "SELECT id\n  FROM t\n QUALIFY row_number() OVER (PARTITION BY coalesce(a, b) ORDER BY c) = 1",
 		rules:    RulesConfig{UppercaseKeywords: true, AlignClauses: true, OperatorSpacing: true},
 	},
 	{
@@ -1561,6 +1561,52 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			if _, _, syntaxErrors := lexAndParse(input); syntaxErrors > 0 {
 				t.Errorf("got %d syntax error(s)", syntaxErrors)
+			}
+		})
+	}
+}
+
+// TestUppercaseKeywords_GrammarDriven checks that uppercase_keywords
+// uppercases every token the grammar lexes as a keyword -- not a
+// hand-maintained subset -- except keywords used as names (a column called
+// range) and function names, whose casing is uppercase_functions'.
+func TestUppercaseKeywords_GrammarDriven(t *testing.T) {
+	rules := RulesConfig{UppercaseKeywords: true, OperatorSpacing: true}
+	for _, tc := range []struct{ name, input, want string }{
+		{"DDL keywords and data types",
+			`alter table orders add column discount number(10,2) default 0 not null`,
+			`ALTER TABLE orders ADD COLUMN discount NUMBER(10, 2) DEFAULT 0 NOT NULL`},
+		{"DML keywords",
+			`update orders set total = 1 where id = 2`,
+			`UPDATE orders SET total = 1 WHERE id = 2`},
+		{"predicates",
+			`select a from t where b is null and c between 1 and 2 and d ilike 'x%' qualify e = 1`,
+			`SELECT a FROM t WHERE b IS NULL AND c BETWEEN 1 AND 2 AND d ILIKE 'x%' QUALIFY e = 1`},
+		{"keyword-named identifiers keep their case",
+			`select range, name, location from users`,
+			`SELECT range, name, location FROM users`},
+		{"function names are left to uppercase_functions",
+			`select sum(a), count(*), left(s, 1), coalesce(a, b), row_number() over (order by a), cast(a as int), iff(a > 0, 1, 0) from t`,
+			`SELECT sum(a), count(*), left(s, 1), coalesce(a, b), row_number() OVER (ORDER BY a), cast(a AS INT), iff(a > 0, 1, 0) FROM t`},
+		{"keywords followed by a paren are still keywords",
+			`select a from t where b in (1, 2) and c in (select 1 from u)`,
+			`SELECT a FROM t WHERE b IN (1, 2) AND c IN (SELECT 1 FROM u)`},
+		{"PARTITION as a column name keeps its case; PARTITION BY is a keyword",
+			`select partition from t qualify row_number() over (partition by partition order by a) = 1`,
+			`SELECT partition FROM t QUALIFY row_number() OVER (PARTITION BY partition ORDER BY a) = 1`},
+		{"typed literal",
+			`select date '2020-01-01' d from t`,
+			`SELECT DATE '2020-01-01' d FROM t`},
+		{"strings and quoted identifiers are untouched",
+			`select 'select', "from" from t`,
+			`SELECT 'select', "from" FROM t`},
+		{"a statement the grammar can't parse is left as written",
+			`select count(*) from identifier('t') tx; select a from t`,
+			"select count(*) from identifier('t') tx\n;\nSELECT a FROM t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FormatSQLWithConfig(tc.input, &Config{Rules: rules}); got != tc.want {
+				t.Errorf("\n got: %s\nwant: %s", got, tc.want)
 			}
 		})
 	}
