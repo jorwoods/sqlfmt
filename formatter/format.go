@@ -142,7 +142,7 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 	}
 	result = indentCreateTableAsBody(result)
 	if rules.AlignClauses {
-		result = formatAlterTable(result)
+		result = formatStatementLayouts(result, rules.LeadingComma)
 	}
 	if rules.TrailingSemicolon {
 		result = ensureTrailingSemicolon(result)
