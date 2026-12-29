@@ -18,17 +18,22 @@ import (
 //
 // Statements the grammar can't parse keep the renderer's spacing. Only the
 // whitespace between the two tokens changes, never across a line break.
-func parenSpacingEdits(sql string, stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int) []whitespaceEdit {
+func parenSpacingEdits(sql string, parsed *parsedSQL) []whitespaceEdit {
 	var edits []whitespaceEdit
-	forEachTrustedTree(stream, tree, syntaxErrors == 0, func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
+	stream := parsed.stream
+	parsed.forEachTrustedTree(func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		// each token's concrete parent; in the Go runtime a terminal's
 		// GetParent() is the embedded *antlr.BaseParserRuleContext
+		// and its token in this tree, which is a different object from the
+		// stream's when the tree comes from a per-statement parse
 		parents := map[int]antlr.ParserRuleContext{}
+		treeTokens := map[int]antlr.Token{}
 		var visit func(n antlr.Tree, parent antlr.ParserRuleContext)
 		visit = func(n antlr.Tree, parent antlr.ParserRuleContext) {
 			if term, ok := n.(antlr.TerminalNode); ok {
 				if idx, ok := index(term.GetSymbol()); ok {
 					parents[idx] = parent
+					treeTokens[idx] = term.GetSymbol()
 				}
 				return
 			}
@@ -46,7 +51,7 @@ func parenSpacingEdits(sql string, stream antlr.TokenStream, tree antlr.Tree, sy
 			if prev == -1 {
 				continue
 			}
-			space, ok := spaceBeforeParen(stream, prev, parents[prev])
+			space, ok := spaceBeforeParen(stream, prev, treeTokens[prev], parents[prev])
 			if !ok {
 				continue
 			}
@@ -61,10 +66,12 @@ func parenSpacingEdits(sql string, stream antlr.TokenStream, tree antlr.Tree, sy
 }
 
 // spaceBeforeParen decides the spacing between the word at stream index
-// prev (a child of parent) and the '(' after it. ok is false when prev
-// isn't a word, so the renderer's spacing stands.
-func spaceBeforeParen(stream antlr.TokenStream, prev int, parent antlr.ParserRuleContext) (space, ok bool) {
-	tok := stream.Get(prev)
+// prev -- tok in the tree, a child of parent -- and the '(' after it. ok is
+// false when prev isn't a word, so the renderer's spacing stands.
+func spaceBeforeParen(stream antlr.TokenStream, prev int, tok antlr.Token, parent antlr.ParserRuleContext) (space, ok bool) {
+	if tok == nil {
+		return false, false
+	}
 	switch tok.GetTokenType() {
 	case parser.SnowflakeLexerID, parser.SnowflakeLexerID2, parser.SnowflakeLexerDOUBLE_QUOTE_ID:
 		return false, true
@@ -74,7 +81,7 @@ func spaceBeforeParen(stream antlr.TokenStream, prev int, parent antlr.ParserRul
 	}
 	for node := antlr.Tree(parent); node != nil; node = node.GetParent() {
 		switch node.(type) {
-		case *parser.Id_Context:
+		case *parser.Id_Context, *parser.Table_aliasContext:
 			return false, true // a keyword used as a name
 		case *parser.Data_typeContext:
 			return false, true

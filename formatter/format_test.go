@@ -2,9 +2,12 @@
 package formatter
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
+
+	antlr "github.com/antlr4-go/antlr/v4"
 )
 
 
@@ -1558,6 +1561,9 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
 		// bind variables (grammars-v4#5341)
 		`select * from t where a = ? and b = :name and c = :1`,
+		// a WITH clause inside parentheses (CTE ambiguity removed)
+		`select * from (with t as (select 1 a) select a from t) s`,
+		`with a as (with b as (select 1 c) (select * from b) union (select * from b)) select * from a`,
 		// no '@' in unquoted identifiers (grammars-v4#5342)
 		`list@mystage`,
 		`copy into t from@mystage`,
@@ -1924,6 +1930,9 @@ func TestParenSpacing(t *testing.T) {
 			`select * from table(flatten(input => x)) f, lateral split_to_table(t.v, '.') s, lateral (select 1) l`,
 			"SELECT * FROM TABLE(flatten(input => x)) f, LATERAL SPLIT_TO_TABLE(t.v, '.') s, LATERAL (SELECT 1) l", flat},
 		{"IDENTIFIER stays tight", `create temp stage identifier('MyStage')`, "CREATE TEMP STAGE IDENTIFIER('MyStage')", flat},
+		{"functions stay tight in a statement after one that doesn't parse",
+			`select count(*) from identifier('t') tx; select left(s, 1), cast(a as int) from t`,
+			"select count(*) from identifier('t') tx\n;\nSELECT left(s, 1), cast(a AS INT) FROM t", flat},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{Rules: tc.rules}
@@ -1933,6 +1942,116 @@ func TestParenSpacing(t *testing.T) {
 			}
 			if again := FormatSQLWithConfig(got, cfg); again != got {
 				t.Errorf("not idempotent: %q", again)
+			}
+		})
+	}
+}
+
+// benchmarkSQL is a 60-statement script mixing joins, window functions,
+// CASE, subqueries and DML, for BenchmarkFormat.
+var benchmarkSQL = func() string {
+	var b strings.Builder
+	for i := 0; i < 20; i++ {
+		b.WriteString("-- report section\n")
+		b.WriteString("select o.id, c.name, sum(o.total) over (partition by c.region order by o.order_date) running, case when o.total > 100 then 'big' else 'small' end size from orders o join customers c on o.cust_id = c.id and c.active = 1 where o.order_date between '2024-01-01' and '2024-12-31' and o.status in (select status from statuses where open = true) order by o.id;\n")
+		b.WriteString("update orders set total = total * 1.1, note = 'raised' where region = 'EU' and status = 'open';\n")
+		b.WriteString("alter table orders add column discount number(10,2), note varchar(100) default 'n/a';\n")
+	}
+	return b.String()
+}()
+
+// BenchmarkFormat measures Format, the CLI's entry point, with the default
+// rules on a mixed script.
+func BenchmarkFormat(b *testing.B) {
+	cfg := &Config{Rules: DefaultRules()}
+	cfg.Rules.RequireExplicitAS = true
+	if _, err := Format(benchmarkSQL, cfg); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Format(benchmarkSQL, cfg)
+	}
+}
+
+// treeShape serializes a parse tree by rule index and token text, so trees
+// from two parses can be compared.
+func treeShape(n antlr.Tree) string {
+	var b strings.Builder
+	var walk func(n antlr.Tree)
+	walk = func(n antlr.Tree) {
+		switch n := n.(type) {
+		case antlr.TerminalNode:
+			b.WriteString(" " + n.GetSymbol().GetText())
+		case antlr.ParserRuleContext:
+			b.WriteString(fmt.Sprintf(" (%d", n.GetRuleIndex()))
+			for i := 0; i < n.GetChildCount(); i++ {
+				walk(n.GetChild(i))
+			}
+			b.WriteString(")")
+		}
+	}
+	walk(n)
+	return b.String()
+}
+
+// TestTwoStageParse_MatchesFullLL checks that parsing with SLL first (and
+// full LL only on an SLL error) builds exactly the trees, and reports the
+// same errors, as a full-LL parse, across every input the tests use plus
+// inputs whose parse depends on ambiguity resolution (the non-greedy table
+// alias that makes `t LEFT JOIN u` a join).
+func TestTwoStageParse_MatchesFullLL(t *testing.T) {
+	inputs := []string{
+		benchmarkSQL,
+		`select a from t left join u on t.id = u.id`,
+		`select a from t1 lx left join t2 rx on lx.id = rx.id`,
+		`select left, right, left(s, 1) from t`,
+		`create table kw (left int, right int)`,
+		`select a col_a, t.b col_b, s.t.c col_c from s.t`,
+		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
+		`select * from t where a = ? and b = :name and c = :1`,
+		`list@mystage`,
+	}
+	for _, tc := range testCases {
+		inputs = append(inputs, tc.input)
+	}
+	for _, tc := range requireExplicitASCorpus {
+		inputs = append(inputs, tc.input)
+	}
+	inputs = append(inputs, requireExplicitASUnparseable...)
+	for _, input := range inputs {
+		_, twoStage, twoErrs := parseWithMode(input, false, true)
+		_, fullLL, llErrs := parseWithMode(input, false, false)
+		if twoErrs != llErrs {
+			t.Errorf("%q: two-stage reported %d errors, full LL %d", input, twoErrs, llErrs)
+			continue
+		}
+		if treeShape(twoStage) != treeShape(fullLL) {
+			t.Errorf("%q: two-stage tree differs from full LL", input)
+		}
+	}
+}
+
+// TestSLL_ParsesCommonStatements guards parse speed: statements this common
+// must parse with SLL prediction alone. A grammar construct SLL can't decide
+// (a non-greedy alias, an ambiguous CTE) sends every statement using it to
+// full LL, which costs hundreds of times more.
+func TestSLL_ParsesCommonStatements(t *testing.T) {
+	for _, input := range []string{
+		`select a from orders o`,
+		`select o.id from orders as o`,
+		`select a from (select a from t) as s join u on s.a = u.a`,
+		`select a from t1 x left join t2 y on x.id = y.id`,
+		`with t as (select 1 a) select a from t`,
+		`with t as (select a from x), u as (select a from t) select a from u`,
+		`select * from (with t as (select 1 a) select a from t) s`,
+		`update orders o set total = s.total from staging s where o.id = s.id`,
+		`select a from t where x in (select y from u) and z = 1`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			stream, _ := lexStream(input, false)
+			if _, ok := parseSLL(stream); !ok {
+				t.Errorf("SLL couldn't parse it; it falls back to full LL")
 			}
 		})
 	}

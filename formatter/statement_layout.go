@@ -27,9 +27,10 @@ import (
 // come from the grammar (a comma inside coalesce(1, 2) doesn't split), and
 // statements the grammar can't parse are left alone. Only whitespace
 // between tokens changes, and the result is idempotent.
-func statementLayoutEdits(sql string, stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int, leadingComma bool) []whitespaceEdit {
+func statementLayoutEdits(sql string, parsed *parsedSQL, leadingComma bool) []whitespaceEdit {
 	var edits []whitespaceEdit
-	forEachTrustedTree(stream, tree, syntaxErrors == 0, func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
+	stream := parsed.stream
+	parsed.forEachTrustedTree(func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		var visit func(n antlr.Tree)
 		visit = func(n antlr.Tree) {
 			switch ctx := n.(type) {
@@ -51,16 +52,17 @@ func statementLayoutEdits(sql string, stream antlr.TokenStream, tree antlr.Tree,
 
 // formatRendered applies the whitespace-only passes that need a parse of
 // the rendered SQL -- ALTER TABLE / UPDATE layout (under align_clauses) and
-// paren spacing -- from a single parse, since parsing dominates their cost.
-// Their edits touch different gaps (before list items vs before '(').
-func formatRendered(sql string, rules RulesConfig) string {
-	stream, tree, syntaxErrors := parseQuietly(sql)
+// paren spacing. The parse reuses input's (in) through parseRendered rather
+// than parsing sql again, since parsing dominates their cost. Their edits
+// touch different gaps (before list items vs before '(').
+func formatRendered(input string, in *parsedSQL, sql string, rules RulesConfig) string {
+	parsed := parseRendered(input, in, sql, rules)
 	var edits []whitespaceEdit
 	if rules.AlignClauses {
-		edits = append(edits, statementLayoutEdits(sql, stream, tree, syntaxErrors, rules.LeadingComma)...)
+		edits = append(edits, statementLayoutEdits(sql, parsed, rules.LeadingComma)...)
 	}
-	edits = append(edits, parenSpacingEdits(sql, stream, tree, syntaxErrors)...)
-	return applyWhitespaceEdits(sql, stream, edits)
+	edits = append(edits, parenSpacingEdits(sql, parsed)...)
+	return applyWhitespaceEdits(sql, parsed.stream, edits)
 }
 
 // whitespaceEdit replaces the whitespace before the token at index token

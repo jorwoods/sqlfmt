@@ -35,11 +35,12 @@ func prevDefaultTokenIndex(tokens antlr.TokenStream, i int) int {
 // Statements the grammar can't parse are left untouched (see
 // forEachTrustedTree): leaving an alias implicit is harmless where
 // inserting a stray AS is not.
-func requireExplicitAS(tokens antlr.TokenStream, tree antlr.Tree, cleanParse bool, cfg *Config) {
+func requireExplicitAS(parsed *parsedSQL, cfg *Config) {
 	if cfg == nil || !cfg.Rules.RequireExplicitAS {
 		return
 	}
-	forEachTrustedTree(tokens, tree, cleanParse, func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
+	tokens := parsed.stream
+	parsed.forEachTrustedTree(func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		for _, alias := range implicitAliases(tree) {
 			if idx, ok := index(alias); ok {
 				suffixASBefore(tokens, idx)
@@ -58,6 +59,10 @@ func implicitAliases(tree antlr.Tree) []antlr.Token {
 		case *parser.As_aliasContext:
 			if ctx.AS() == nil && ctx.Alias() != nil {
 				aliases = append(aliases, ctx.Alias().GetStart())
+			}
+		case *parser.Table_as_aliasContext:
+			if ctx.AS() == nil && ctx.Table_alias() != nil {
+				aliases = append(aliases, ctx.Table_alias().GetStart())
 			}
 		case *parser.Expr_alias_listContext:
 			children := ctx.GetChildren()

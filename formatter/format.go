@@ -2,7 +2,6 @@ package formatter
 
 import (
 	antlr "github.com/antlr4-go/antlr/v4"
-	"github.com/jorwoods/sqlfmt/parser"
 )
 
 func rulesAllDisabled(rules RulesConfig) bool {
@@ -48,33 +47,25 @@ func effectiveRules(cfg *Config) RulesConfig {
 
 // lexAndParse returns the token stream, the parse tree, and how many
 // syntax errors the lexer and parser reported.
-func lexAndParse(input string) (antlr.TokenStream, antlr.Tree, int) {
-	is := antlr.NewInputStream(input)
-	lexer := parser.NewSnowflakeLexer(is)
-	errs := &syntaxErrorCounter{DefaultErrorListener: antlr.NewDefaultErrorListener()}
-	lexer.AddErrorListener(errs)
-	stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
-
-	p := parser.NewSnowflakeParser(stream)
-	p.BuildParseTrees = true
-	p.AddErrorListener(errs)
-	tree := p.Snowflake_file()
-
-	return stream, tree, errs.count
+// Syntax errors are printed to stderr.
+func lexAndParse(input string) (antlr.TokenStream, *parsedSQL, int) {
+	p := parseScript(input, true)
+	return p.stream, p, p.syntaxErrors
 }
 
-// tree and syntaxErrors are lexAndParse's parse of the whole input.
-func applyTokenRules(stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int, rules RulesConfig) {
+// parsed is lexAndParse's parse of the whole input.
+func applyTokenRules(parsed *parsedSQL, rules RulesConfig) {
+	stream := parsed.stream
 	// Apply rules in the correct order for combined effects.
 	if rules.UppercaseKeywords {
-		uppercaseKeywords(stream, tree, syntaxErrors == 0)
+		uppercaseKeywords(parsed)
 	}
 	if rules.StripQuotes {
 		stripQuotesIfSafe(stream)
 	}
 	if rules.RequireExplicitAS {
 		// Aliases are found from the parse tree; AS is inserted by mutating token text.
-		requireExplicitAS(stream, tree, syntaxErrors == 0, &Config{Rules: rules})
+		requireExplicitAS(parsed, &Config{Rules: rules})
 	}
 	if rules.NormalizeNotEqual {
 		normalizeNotEqual(stream)
@@ -90,7 +81,7 @@ func applyTokenRules(stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int
 	}
 	// After uppercase_functions, whose "token before (" heuristic would
 	// otherwise override the casing of names like the table in CREATE TABLE.
-	applyIdentifierCase(stream, tree, syntaxErrors == 0, rules.IdentifierCase)
+	applyIdentifierCase(parsed, rules.IdentifierCase)
 	if rules.RemoveRedundantParens {
 		removeRedundantParens(stream)
 	}
@@ -116,8 +107,8 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 		return input
 	}
 
-	stream, tree, syntaxErrors := lexAndParse(input)
-	applyTokenRules(stream, tree, syntaxErrors, rules)
+	stream, parsed, _ := lexAndParse(input)
+	applyTokenRules(parsed, rules)
 	result := render(stream, rules)
 	if rules.NormalizeOrderDirection {
 		result = normalizeOrderDirectionExplicit(result)
@@ -141,7 +132,7 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 		result = applyLeadingCommas(result)
 	}
 	result = indentCreateTableAsBody(result)
-	result = formatRendered(result, rules)
+	result = formatRendered(input, parsed, result, rules)
 	if rules.TrailingSemicolon {
 		result = ensureTrailingSemicolon(result)
 	}

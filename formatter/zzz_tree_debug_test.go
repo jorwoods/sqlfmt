@@ -26,7 +26,7 @@ func TestTreeRenderDebug(t *testing.T) {
 	}
 	for _, tc := range cases {
 		stream, tree := lexAndParseTree(tc.input)
-		applyTokenRules(stream, tree, 0, tc.rules)
+		applyTokenRules(&parsedSQL{stream: stream, trees: []trustedTree{{tree, streamIndex}}}, tc.rules)
 		out := renderTree(stream, tree, tc.rules)
 		fmt.Printf("=== %s ===\nIN:  %s\nOUT: %q\n\n", tc.name, tc.input, out)
 	}

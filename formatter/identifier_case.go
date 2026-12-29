@@ -17,7 +17,7 @@ import (
 // function or procedure (see isFunctionName), whose casing is left to
 // uppercase_functions. Statements the grammar can't parse are left as
 // written (see forEachTrustedTree).
-func applyIdentifierCase(tokens antlr.TokenStream, tree antlr.Tree, cleanParse bool, mode string) {
+func applyIdentifierCase(parsed *parsedSQL, mode string) {
 	var recase func(string) string
 	switch mode {
 	case "upper":
@@ -27,7 +27,8 @@ func applyIdentifierCase(tokens antlr.TokenStream, tree antlr.Tree, cleanParse b
 	default:
 		return
 	}
-	forEachTrustedTree(tokens, tree, cleanParse, func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
+	tokens := parsed.stream
+	parsed.forEachTrustedTree(func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		for _, ident := range bareIdentifiers(tree) {
 			idx, ok := index(ident)
 			if !ok {
@@ -51,19 +52,25 @@ func bareIdentifiers(tree antlr.Tree) []antlr.Token {
 	var idents []antlr.Token
 	var visit func(n antlr.Tree)
 	visit = func(n antlr.Tree) {
-		if id, ok := n.(*parser.Id_Context); ok {
-			if !isFunctionName(id) {
-				tok := id.GetStart()
-				switch tok.GetTokenType() {
-				case parser.SnowflakeLexerDOUBLE_QUOTE_ID, parser.SnowflakeLexerDOUBLE_QUOTE_BLANK:
-				default:
-					idents = append(idents, tok)
-				}
+		var name antlr.ParserRuleContext
+		switch ctx := n.(type) {
+		case *parser.Id_Context:
+			if isFunctionName(ctx) {
+				return
+			}
+			name = ctx
+		case *parser.Table_aliasContext:
+			name = ctx // a table alias is an id_ that can't be LEFT/RIGHT
+		default:
+			for i := 0; i < n.GetChildCount(); i++ {
+				visit(n.GetChild(i))
 			}
 			return
 		}
-		for i := 0; i < n.GetChildCount(); i++ {
-			visit(n.GetChild(i))
+		switch tok := name.GetStart(); tok.GetTokenType() {
+		case parser.SnowflakeLexerDOUBLE_QUOTE_ID, parser.SnowflakeLexerDOUBLE_QUOTE_BLANK:
+		default:
+			idents = append(idents, tok)
 		}
 	}
 	visit(tree)
