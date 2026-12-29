@@ -43,6 +43,7 @@ var unarySignContextTypes = map[int]bool{
 	parser.SnowflakeLexerDIVIDE: true,
 	parser.SnowflakeLexerSTAR:   true,
 	parser.SnowflakeLexerMODULE: true,
+	parser.SnowflakeLexerCOLON:  true,
 	parser.SnowflakeLexerSELECT: true,
 	parser.SnowflakeLexerWHERE:  true,
 	parser.SnowflakeLexerAND:    true,
@@ -73,6 +74,13 @@ func isUnarySignPositionType(ttype int, prevText string, prevTtype int) bool {
 	if ttype != parser.SnowflakeLexerPLUS && ttype != parser.SnowflakeLexerMINUS {
 		return false
 	}
+	return isValuePositionType(prevText, prevTtype)
+}
+
+// isValuePositionType reports whether the token after prev is where a value
+// is expected rather than following an operand. Mirrors isValuePosition but
+// works off token types, for tokensToText.
+func isValuePositionType(prevText string, prevTtype int) bool {
 	return prevText == "" || prevText == "(" || prevText == "," || unarySignContextTypes[prevTtype]
 }
 
@@ -753,6 +761,24 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 				// no space
 			} else if text == "." || prev == "." {
 				// no space around qualifier dot, e.g. a.id
+			} else if isPathOrCastOperator(text) {
+				// tight after an operand (v:foo, x::int); spaced where a
+				// value is expected, as a bind-variable prefix (x = :v), so
+				// two adjacent ':' tokens never merge into a '::' cast
+				if isValuePosition(prev) {
+					out.WriteString(" ")
+				}
+			} else if isPathOrCastOperator(prev) {
+				// no space after a path/cast operator or bind-variable prefix
+			} else if prev == "[" || strings.HasPrefix(text, "]") {
+				// no padding inside brackets, e.g. [1, 2], arr[0] (the prefix
+				// check also covers "] AS" and a glued "],")
+			} else if text == "[" {
+				// a subscript is tight to its operand (arr[0]); an array
+				// literal is spaced like any value (select [1, 2])
+				if isValuePosition(prev) {
+					out.WriteString(" ")
+				}
 			} else if prevIsUnarySign {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
@@ -770,6 +796,12 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 	return out.String()
 }
 
+// isPathOrCastOperator reports whether text is Snowflake's ':' semi-structured
+// path operator or '::' cast operator, both written without surrounding spaces.
+func isPathOrCastOperator(text string) bool {
+	return text == ":" || text == "::"
+}
+
 // isUnarySignPosition reports whether text is a '+' or '-' token appearing
 // where a value is expected (start of an item, right after '(' or ',', or
 // right after another operator) rather than as binary addition/subtraction.
@@ -782,6 +814,7 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 var unarySignContextSymbols = map[string]bool{
 	"=": true, ">": true, ">=": true, "<": true, "<=": true,
 	"!=": true, "+": true, "-": true, "/": true, "*": true, "%": true,
+	":": true,
 }
 
 // unarySignContextKeywords are keyword texts after which a following '+' or
@@ -800,6 +833,13 @@ func isUnarySignPosition(text, prev string) bool {
 	if text != "+" && text != "-" {
 		return false
 	}
+	return isValuePosition(prev)
+}
+
+// isValuePosition reports whether the token after prev is where a value is
+// expected (start of an item, after '(' or ',', after an operator or a
+// keyword like SELECT/WHERE) rather than following an operand.
+func isValuePosition(prev string) bool {
 	// A trailing comma may be glued onto the previous token's text (e.g.
 	// alignClausesOnly appends "," directly onto the prior line element
 	// instead of keeping it as its own array entry).
@@ -957,6 +997,22 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 				// no space
 			} else if text == "." || prev == "." {
 				// no space around qualifier dot, e.g. a.id
+			} else if isPathOrCastOperator(text) {
+				// see joinTokens: tight after an operand, spaced as a
+				// bind-variable prefix
+				if isValuePositionType(prev, prevTtype) {
+					out.WriteString(" ")
+				}
+			} else if isPathOrCastOperator(prev) {
+				// no space after a path/cast operator or bind-variable prefix
+			} else if prev == "[" || strings.HasPrefix(text, "]") {
+				// no padding inside brackets, e.g. [1, 2], arr[0] (the prefix
+				// check also covers "] AS" and a glued "],")
+			} else if text == "[" {
+				// see joinTokens: tight as a subscript, spaced as a literal
+				if isValuePositionType(prev, prevTtype) {
+					out.WriteString(" ")
+				}
 			} else if prevIsUnarySign {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
