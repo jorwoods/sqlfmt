@@ -104,25 +104,45 @@ rules:
 ### As a CLI
 
 ```
-go run main.go < input.sql > output.sql
+go run main.go input.sql > output.sql
 ```
 
 Or build and install:
 
 ```
 go build -o sqlfmt
-./sqlfmt < input.sql > output.sql
+./sqlfmt input.sql > output.sql
 ```
+
+### Safety: sqlfmt never silently changes your SQL
+
+Before printing anything, sqlfmt re-tokenizes its output and checks it against the input: every token and comment must still be there, changed only in the ways the enabled rules are meant to change them (casing, an inserted `AS`, `<>` to `!=`, and so on). If the check fails, sqlfmt prints nothing to stdout, prints the reason and its location to stderr, and exits with status 1:
+
+```
+$ ./sqlfmt report.sql
+report.sql: refusing to format: comment "-- daily report" at line 1:1 would be dropped
+```
+
+It also refuses input containing characters the lexer can't tokenize (such as a stray `#`), since those would otherwise be dropped. Because nothing is written on failure, `./sqlfmt f.sql > f.tmp && mv f.tmp f.sql` can't replace a file with altered SQL.
 
 ### As a Library
 
-Import and use the `FormatSQL` function:
+Use `Format`, which applies the same safety check and returns an error instead of altered SQL:
 
 ```go
 import "github.com/jorwoods/sqlfmt/formatter"
 
-formatted := formatter.FormatSQL(rawSQL)
+cfg, err := formatter.LoadConfig()
+if err != nil {
+    // handle
+}
+formatted, err := formatter.Format(rawSQL, cfg)
+if err != nil {
+    // sqlfmt refused: err says what would have changed, and where
+}
 ```
+
+`FormatSQL` and `FormatSQLWithConfig` format without the check.
 
 ## Development
 

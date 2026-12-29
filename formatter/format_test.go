@@ -1298,3 +1298,97 @@ func TestSubqueryIndentation_Idempotent(t *testing.T) {
 		})
 	}
 }
+
+// guardRendererConfigs exercises each render path, since each one drops or
+// keeps hidden-channel tokens (comments) in its own way.
+var guardRendererConfigs = map[string]RulesConfig{
+	"tokensToText":             {OperatorSpacing: true},
+	"alignClausesOnly":         {OperatorSpacing: true, AlignClauses: true},
+	"formatSelectListOnly":     {OperatorSpacing: true, FormatSelectList: true},
+	"alignClausesAndSelectList": {OperatorSpacing: true, AlignClauses: true, FormatSelectList: true, UppercaseKeywords: true, RequireExplicitAS: true},
+}
+
+// TestFormat_RefusesUntokenizableInput checks that Format refuses input
+// containing characters the lexer can't tokenize, rather than silently
+// dropping them (as `?` once was), and names the character.
+func TestFormat_RefusesUntokenizableInput(t *testing.T) {
+	for _, tc := range []struct{ input, char string }{
+		{"select a # b from t", "#"},
+		{"select a \\ b from t", "\\"},
+		{"select `a` from t", "`"},
+	} {
+		for name, rules := range guardRendererConfigs {
+			t.Run(name+"/"+tc.input, func(t *testing.T) {
+				out, err := Format(tc.input, &Config{Rules: rules})
+				if err == nil {
+					t.Fatalf("expected an error, got output %q", out)
+				}
+				if out != "" {
+					t.Errorf("expected no output on error, got %q", out)
+				}
+				if !strings.Contains(err.Error(), tc.char) {
+					t.Errorf("error %q doesn't name the character %q", err, tc.char)
+				}
+			})
+		}
+	}
+}
+
+// TestFormat_NeverLosesComments checks that every comment either survives
+// formatting intact -- and on a line of its own when it's a line comment, so
+// it can't comment out the SQL after it -- or Format refuses.
+func TestFormat_NeverLosesComments(t *testing.T) {
+	inputs := []string{
+		"select a from t -- trailing comment",
+		"-- leading comment\nselect a from t",
+		"select a, /* inline */ b from t",
+		"select a,\n  -- between items\n  b from t where x = 1 -- end",
+		"select a // slash comment\nfrom t",
+	}
+	commentRe := regexp.MustCompile(`--[^\n]*|//[^\n]*|/\*[\s\S]*?\*/`)
+	for _, input := range inputs {
+		for name, rules := range guardRendererConfigs {
+			t.Run(name+"/"+input, func(t *testing.T) {
+				out, err := Format(input, &Config{Rules: rules})
+				if err != nil {
+					return // refusing is safe
+				}
+				for _, c := range commentRe.FindAllString(input, -1) {
+					c = strings.TrimRight(c, " \t")
+					i := strings.Index(out, c)
+					if i == -1 {
+						t.Fatalf("comment %q lost: %q", c, out)
+					}
+					if !strings.HasPrefix(c, "/*") {
+						if rest := out[i+len(c):]; rest != "" && !strings.HasPrefix(rest, "\n") {
+							t.Errorf("line comment %q not followed by a newline, so it comments out %q", c, rest)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestFormat_NoFalsePositives checks that Format accepts, and matches
+// FormatSQLWithConfig on, every input the formatting tests treat as correct.
+func TestFormat_NoFalsePositives(t *testing.T) {
+	check := func(t *testing.T, input string, rules RulesConfig) {
+		cfg := &Config{Rules: rules}
+		out, err := Format(input, cfg)
+		if err != nil {
+			t.Fatalf("Format refused correct formatting: %v", err)
+		}
+		if want := FormatSQLWithConfig(input, cfg); out != want {
+			t.Errorf("Format output differs from FormatSQLWithConfig\n--- got:\n%s\n--- want:\n%s", out, want)
+		}
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) { check(t, tc.input, tc.rules) })
+	}
+	for _, tc := range requireExplicitASCorpus {
+		t.Run("corpus/"+tc.input, func(t *testing.T) {
+			check(t, tc.input, RulesConfig{OperatorSpacing: true, RequireExplicitAS: true})
+		})
+	}
+}
