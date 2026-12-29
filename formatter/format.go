@@ -52,19 +52,25 @@ func effectiveRules(cfg *Config) RulesConfig {
 	}
 }
 
-func lexAndParse(input string) antlr.TokenStream {
+// lexAndParse returns the token stream, the parse tree, and how many
+// syntax errors the lexer and parser reported.
+func lexAndParse(input string) (antlr.TokenStream, antlr.Tree, int) {
 	is := antlr.NewInputStream(input)
 	lexer := parser.NewSnowflakeLexer(is)
+	errs := &syntaxErrorCounter{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lexer.AddErrorListener(errs)
 	stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
 
 	p := parser.NewSnowflakeParser(stream)
 	p.BuildParseTrees = true
-	p.Snowflake_file()
+	p.AddErrorListener(errs)
+	tree := p.Snowflake_file()
 
-	return stream
+	return stream, tree, errs.count
 }
 
-func applyTokenRules(stream antlr.TokenStream, rules RulesConfig) {
+// tree and syntaxErrors are lexAndParse's parse of the whole input.
+func applyTokenRules(stream antlr.TokenStream, tree antlr.Tree, syntaxErrors int, rules RulesConfig) {
 	// Apply rules in the correct order for combined effects.
 	if rules.UppercaseKeywords {
 		uppercaseKeywords(stream)
@@ -73,8 +79,8 @@ func applyTokenRules(stream antlr.TokenStream, rules RulesConfig) {
 		stripQuotesIfSafe(stream)
 	}
 	if rules.RequireExplicitAS {
-		// Explicit aliasing operates on the token stream by mutating token text.
-		requireExplicitAS(stream, &Config{Rules: rules})
+		// Aliases are found from the parse tree; AS is inserted by mutating token text.
+		requireExplicitAS(stream, tree, syntaxErrors == 0, &Config{Rules: rules})
 	}
 	if rules.NormalizeNotEqual {
 		normalizeNotEqual(stream)
@@ -113,8 +119,8 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 		return input
 	}
 
-	stream := lexAndParse(input)
-	applyTokenRules(stream, rules)
+	stream, tree, syntaxErrors := lexAndParse(input)
+	applyTokenRules(stream, tree, syntaxErrors, rules)
 	result := render(stream, rules)
 	if rules.NormalizeOrderDirection {
 		result = normalizeOrderDirectionExplicit(result)

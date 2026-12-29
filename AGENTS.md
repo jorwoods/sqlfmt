@@ -9,6 +9,7 @@
   - `config.go`: Loads/parses `sqlfmt.yaml` config, defines rule toggles.
   - `config_test.go`, `format_test.go`: Unit tests for config and formatting.
 - **parser/**: ANTLR-generated Snowflake SQL grammar, lexer, and parser. Do not edit generated files directly.
+  - Generated `.go`/`.interp`/`.tokens` files are gitignored; CI regenerates them from the `.g4` files with ANTLR 4.13.1. Fix grammar bugs in `SnowflakeParser.g4` / `SnowflakeLexer.g4`, then regenerate locally from `parser/` with `uvx --from antlr4-tools antlr4 -v 4.13.1 -Dlanguage=Go -o . SnowflakeLexer.g4 SnowflakeParser.g4` (installs a JRE under `~/.jre` on first run).
 - **sqlfmt.yaml**: Example config for rule toggles (see README for all options).
 - **.editorconfig**: Enforces spaces-only indentation and other style rules.
 - **README.md**: Project overview, rule documentation, and contribution guide.
@@ -54,6 +55,7 @@
 - **Token stream only:** All new formatting rules must operate directly on the token stream, not on an intermediate string representation. This ensures grammar-driven, robust, and future-proof formatting.
 - **Document new rules**: Any new rules must also be documented in README.md
 - **Bug fixes**: Whenever a bug is fixed, add a regression test to ensure it doesn't come back up.
+- **Broad coverage over one-off cases**: When bugs in a rule keep surfacing one at a time, write a broad corpus test of real Snowflake syntax for that rule (see `requireExplicitASCorpus` in `format_test.go`) before fixing, rather than adding cases only for the bug in hand.
 
 ## Self-correction
 

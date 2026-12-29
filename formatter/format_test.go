@@ -2,6 +2,7 @@
 package formatter
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -881,30 +882,123 @@ func TestFormatSQL(t *testing.T) {
 		       }
 }
 
-// TestRequireExplicitAS_BracesAndBrackets checks that enabling
-// require_explicit_as only inserts AS before the real alias, never around the
-// braces/brackets of an object literal, array literal, or subscript.
-func TestRequireExplicitAS_BracesAndBrackets(t *testing.T) {
-	cases := []struct {
-		input string
-		alias string // "" means no alias: output must be unchanged
-	}{
-		{`select {'k': :v} obj from t`, "obj"},
-		{`select {'a': 1, 'b': x} obj from t`, "obj"},
-		{`select {'k': [1, {'j': x}]} obj from t`, "obj"},
-		{`select [1, 2] arr from t`, "arr"},
-		{`select arr[0] first_item from t`, "first_item"},
-		{`select v['k'] val from t`, "val"},
-		{`select {'k': 1}, [1, 2], arr[0] from t`, ""},
-	}
-	for _, tc := range cases {
+// requireExplicitASCorpus is a broad sample of Snowflake syntax, each listing
+// the implicit aliases it contains (each alias word must appear exactly once in
+// the query). Enabling require_explicit_as must insert AS before exactly those
+// aliases and change nothing else.
+var requireExplicitASCorpus = []struct {
+	input   string
+	aliases []string
+}{
+	// plain columns and tables
+	{`select a col_a, b as col_b from t`, []string{"col_a"}},
+	{`select t.a ta from t`, []string{"ta"}},
+	{`select t.* from t`, nil},
+	{`select a from db.sch.t tx`, []string{"tx"}},
+	{`select a ca, c cd from t1 e1 join t2 f2 on e1.id = f2.id`, []string{"ca", "cd", "e1", "f2"}},
+	{`select a from t1 x1, t2 y2`, []string{"x1", "y2"}},
+	{`select true tr, null nl, 'it''s' st, -1 neg from t`, []string{"tr", "nl", "st", "neg"}},
+	{`select a from t where a = 1; select b cb from s`, []string{"cb"}},
+	// functions, casts, operators
+	{`select cast(x as int) ci from t`, []string{"ci"}},
+	{`select try_cast(x as int) tc from t`, []string{"tc"}},
+	{`select date_trunc('month', d) mo from t`, []string{"mo"}},
+	{`select count(distinct x) n from t`, []string{"n"}},
+	{`select iff(a > 0, 'pos', 'neg') lbl from t`, []string{"lbl"}},
+	{`select a::varchar(10) vs from t`, []string{"vs"}},
+	{`select current_timestamp ts from t`, []string{"ts"}},
+	{`select a collate 'en-ci' col from t`, []string{"col"}},
+	{`select current_date + interval '1 day' tomorrow from t`, []string{"tomorrow"}},
+	{`select distinct a da from t`, []string{"da"}},
+	{`select top 10 a from t`, nil},
+	// windows and aggregates
+	{`select count(*) over () cnt from t`, []string{"cnt"}},
+	{`select listagg(a, ',') within group (order by a) la from t`, []string{"la"}},
+	{`select first_value(a) ignore nulls over (order by b) fv from t`, []string{"fv"}},
+	{`select a from t qualify row_number() over (partition by a order by b) = 1`, nil},
+	// predicates
+	{`select a from t where x between 1 and 2 and y is not null and z in (1, 2)`, nil},
+	{`select a from t where exists (select 1 from s where s.id = t.id)`, nil},
+	{`select a from t where a is distinct from b`, nil},
+	// subqueries and set operations
+	{`select (select max(b) from s) mb, a from t`, []string{"mb"}},
+	{`select a from (select a from t) sub`, []string{"sub"}},
+	{`select a from t1 inner join (select a from t2) sq on t1.a = sq.a`, []string{"sq"}},
+	{`select a from t union all select b from s`, nil},
+	{`select a from t group by rollup (a) order by a nulls last limit 10 offset 5`, nil},
+	// joins
+	{`select a from t1 join t2 using (id)`, nil},
+	{`select a from t1 natural join t2`, nil},
+	{`select a from t1 cross join t2`, nil},
+	{`select a from t1 left outer join t2 on t1.id = t2.id`, nil},
+	// table functions, sampling, pivots
+	{`select f.value fval from t, lateral flatten(input => t.arr) f`, []string{"fval", "f"}},
+	{`select seq4() sq4 from table(generator(rowcount => 10)) g`, []string{"sq4", "g"}},
+	{`select a from t sample (10)`, nil},
+	{`select a from t tablesample bernoulli (10)`, nil},
+	{`select * exclude (b) from t`, nil},
+	// DML and DDL
+	{`insert into t2 (a) select a ia from t`, []string{"ia"}},
+	{`update t set a = 1 where b = 2`, nil},
+	{`create view v as select a va from t`, []string{"va"}},
+	{`with c (x) as (select 1) select x from c`, nil},
+	// object literals, arrays, subscripts
+	{`select {'a': 1, 'b': x} obj from t`, []string{"obj"}},
+	{`select {'k': [1, {'j': x}]} obj from t`, []string{"obj"}},
+	{`select [1, 2] arr from t`, []string{"arr"}},
+	{`select arr[0] first_item from t`, []string{"first_item"}},
+	{`select v['k'] val from t`, []string{"val"}},
+	{`select a[0]::int ai from t`, []string{"ai"}},
+	{`select {'k': 1}, [1, 2], arr[0] from t`, nil},
+	{`select {'k': v} obj from t`, []string{"obj"}},
+	{`select 1; select x::int xi from t`, []string{"xi"}},
+	// a statement the grammar can't parse doesn't stop AS in the next one
+	{`select extract(year from d) yr from t; select a ca from t`, []string{"ca"}},
+}
+
+// requireExplicitASUnparseable is valid Snowflake the grammar can't parse
+// yet (no EXTRACT, window frames or bind variables). require_explicit_as
+// must leave these statements untouched rather than guess at aliases from
+// an error-recovered parse tree. Move a case to requireExplicitASCorpus
+// once the grammar supports it.
+var requireExplicitASUnparseable = []string{
+	`select extract(year from d) yr from t`,
+	`select sum(a) over (order by b rows between unbounded preceding and current row) running from t`,
+	`select {'k': :v} obj from t`,
+	`select * from t tx where x = :v`,
+}
+
+// TestRequireExplicitAS_Corpus checks that enabling require_explicit_as only
+// inserts AS before each real alias, comparing against the same input
+// formatted with the rule off so the test is independent of spacing rules.
+func TestRequireExplicitAS_Corpus(t *testing.T) {
+	for _, tc := range requireExplicitASCorpus {
 		t.Run(tc.input, func(t *testing.T) {
-			without := FormatSQLWithConfig(tc.input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
-			want := without
-			if tc.alias != "" {
-				want = strings.Replace(without, " "+tc.alias+" ", " AS "+tc.alias+" ", 1)
+			want := FormatSQLWithConfig(tc.input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
+			for _, alias := range tc.aliases {
+				re := regexp.MustCompile(`(^|\s)` + regexp.QuoteMeta(alias) + `($|[\s,;)])`)
+				loc := re.FindStringSubmatchIndex(want)
+				if loc == nil {
+					t.Fatalf("alias %q not found in rule-off output %q", alias, want)
+				}
+				at := loc[3] // end of the leading-whitespace group
+				want = want[:at] + "AS " + want[at:]
 			}
 			got := FormatSQLWithConfig(tc.input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
+			if got != want {
+				t.Errorf("unexpected format output\n--- got:\n%s\n--- want:\n%s", got, want)
+			}
+		})
+	}
+}
+
+// TestRequireExplicitAS_UnparseableUntouched checks that statements the
+// grammar can't parse are left exactly as they'd be with the rule off.
+func TestRequireExplicitAS_UnparseableUntouched(t *testing.T) {
+	for _, input := range requireExplicitASUnparseable {
+		t.Run(input, func(t *testing.T) {
+			want := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
+			got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
 			if got != want {
 				t.Errorf("unexpected format output\n--- got:\n%s\n--- want:\n%s", got, want)
 			}

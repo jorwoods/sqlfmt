@@ -4345,8 +4345,10 @@ column_elem
     | object_name_or_alias? DOLLAR column_position
     ;
 
+// A qualifier always ends in DOT; without it on the object_name branch,
+// `a col_a` parsed as a qualified column instead of a column plus alias.
 object_name_or_alias
-    : object_name
+    : object_name DOT
     | alias DOT
     ;
 
