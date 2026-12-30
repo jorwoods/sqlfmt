@@ -35,6 +35,7 @@ func rulesAllDisabled(rules RulesConfig) bool {
 		!rules.NewlineBeforeOrderBy &&
 		!rules.NewlineBeforeHaving &&
 		!rules.InlineOverride &&
+		!rules.AlignAliases &&
 		(rules.IdentifierCase == "" || rules.IdentifierCase == "preserve")
 }
 
@@ -151,6 +152,10 @@ func FormatSQLWithConfig(input string, cfg *Config) string {
 	}
 	// Last, so no pass that rewrites the rendered text can touch a comment.
 	result = passThroughComments(input, result, rules)
+	if rules.AlignAliases {
+		// After comments, so alignment measures the lines as written.
+		result = alignAliasesRendered(input, parsed, result, rules)
+	}
 	if rules.TrailingNewline {
 		result = ensureTrailingNewline(result)
 	}

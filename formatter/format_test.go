@@ -1961,6 +1961,78 @@ func TestSelectList_EndsAtSubqueryClose(t *testing.T) {
 	}
 }
 
+// TestAlignAliases checks #46's align_aliases: in a vertical SELECT list,
+// and separately among a FROM clause's table sources (FROM and each JOIN),
+// the aliases line up in one column. An item much longer than the rest
+// (relatively or absolutely) keeps one space and the others align without
+// it; items that span lines take no part; lists kept on one line are left
+// alone.
+func TestAlignAliases(t *testing.T) {
+	rules := DefaultRules()
+	rules.RequireExplicitAS = true
+	rules.AlignAliases = true
+	leading := rules
+	leading.LeadingComma = true
+	noAS := rules
+	noAS.RequireExplicitAS = false
+	a48, b50, c55, d49 := strings.Repeat("a", 48), strings.Repeat("b", 50), strings.Repeat("c", 55), strings.Repeat("d", 49)
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"SELECT list, and FROM / JOIN sources in their own column",
+			`select customer_id as id, sum(total) as revenue, max(order_date) as last_order_date, count(*) as n from orders o left join customers c on c.id = o.cid group by 1`,
+			"SELECT customer_id     AS id,\n       sum(total)      AS revenue,\n       max(order_date) AS last_order_date,\n       count(*)        AS n\n  FROM orders         AS o\n  LEFT JOIN customers AS c\n    ON c.id = o.cid\n GROUP BY 1", rules},
+		{"a relatively long item keeps one space",
+			`select a as x, bbb as y, coalesce(email, phone, 'none') as z, cc as w from t`,
+			"SELECT a   AS x,\n       bbb AS y,\n       coalesce(email, phone, 'none') AS z,\n       cc  AS w\n  FROM t", rules},
+		{"an item ending past column 60 keeps one space",
+			"select " + a48 + " as x, " + b50 + " as y, " + c55 + " as z, " + d49 + " as w from t",
+			"SELECT " + a48 + "   AS x,\n       " + b50 + " AS y,\n       " + c55 + " AS z,\n       " + d49 + "  AS w\n  FROM t", rules},
+		{"items without an alias take no part",
+			`select id, name as n, coalesce(a, b) as c, d from t`,
+			"SELECT id,\n       name           AS n,\n       coalesce(a, b) AS c,\n       d\n  FROM t", rules},
+		{"leading_comma",
+			`select customer_id as id, sum(total) as revenue, max(order_date) as last_order_date, count(*) as n from orders`,
+			"SELECT customer_id     AS id\n     , sum(total)      AS revenue\n     , max(order_date) AS last_order_date\n     , count(*)        AS n\n  FROM orders", leading},
+		{"without AS, the alias itself lines up",
+			`select a x, bbb as y, cc z, dddd w from t`,
+			"SELECT a      x,\n       bbb AS y,\n       cc     z,\n       dddd   w\n  FROM t", noAS},
+		{"a multi-line subquery source takes no part",
+			`select a from (select a, b, c, d from v) s join users u on u.id = s.a join orders_archive oa on oa.id = s.a`,
+			"SELECT a\n  FROM (\n    SELECT a,\n           b,\n           c,\n           d\n      FROM v\n  ) AS s\n  JOIN users          AS u\n    ON u.id = s.a\n  JOIN orders_archive AS oa\n    ON oa.id = s.a", rules},
+		{"comments are measured; an item with a comment before its alias takes no part",
+			"select a.id, -- the id\n  b.value as v, /* inline */ coalesce(b.other, 0) as other_value, d as dd, e /* why */ as ee from a",
+			"SELECT a.id, -- the id\n       b.value                           AS v,\n       /* inline */ coalesce(b.other, 0) AS other_value,\n       d                                 AS dd,\n       e /* why */ AS ee\n  FROM a", noAS},
+		{"lists kept on one line are left alone",
+			`select a as x, bbb as y from t1 a, t2 bb`,
+			"SELECT a AS x, bbb AS y\n  FROM t1 AS a, t2 AS bb", rules},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got, err := Format(tc.input, cfg)
+			if err != nil {
+				t.Fatalf("Format refused: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again, _ := Format(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+	t.Run("off by default", func(t *testing.T) {
+		off := DefaultRules()
+		off.RequireExplicitAS = true
+		got, err := Format(`select customer_id as id, sum(total) as revenue, max(order_date) as last_order_date, count(*) as n from orders`, &Config{Rules: off})
+		want := "SELECT customer_id AS id,\n       sum(total) AS revenue,\n       max(order_date) AS last_order_date,\n       count(*) AS n\n  FROM orders"
+		if err != nil || got != want {
+			t.Errorf("err %v\n--- got:\n%s\n--- want:\n%s", err, got, want)
+		}
+	})
+}
+
 // TestTrailingLineComments checks that a line comment after code on the
 // same line stays at the end of that code's line, verbatim, and that any
 // code the renderer put after it on that line moves to the next line, so
