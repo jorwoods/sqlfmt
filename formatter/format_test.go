@@ -2036,6 +2036,15 @@ func TestParenSpacing(t *testing.T) {
 			`select * from table(flatten(input => x)) f, lateral split_to_table(t.v, '.') s, lateral (select 1) l`,
 			"SELECT * FROM TABLE(flatten(input => x)) f, LATERAL SPLIT_TO_TABLE(t.v, '.') s, LATERAL (SELECT 1) l", flat},
 		{"IDENTIFIER stays tight", `create temp stage identifier('MyStage')`, "CREATE TEMP STAGE IDENTIFIER('MyStage')", flat},
+		// #48: time travel, change tracking and ASOF JOIN's MATCH_CONDITION
+		// are clauses, so they keep the space like IN ( and OVER (, though
+		// Snowflake's docs write them tight.
+		{"AT and BEFORE keep the space", `select * from t at(offset => -60) join u before(statement => '8e5d0ca9') on t.id = u.id`,
+			"SELECT * FROM t AT (OFFSET => -60) JOIN u BEFORE (STATEMENT => '8e5d0ca9') ON t.id = u.id", flat},
+		{"CHANGES keeps the space", `select * from t changes(information => default) at(offset => -60)`,
+			"SELECT * FROM t CHANGES (INFORMATION => DEFAULT) AT (OFFSET => -60)", flat},
+		{"MATCH_CONDITION keeps the space", `select a from t1 asof join t2 match_condition(t1.ts >= t2.ts) on t1.id = t2.id`,
+			"SELECT a FROM t1 ASOF JOIN t2 MATCH_CONDITION (t1.ts >= t2.ts) ON t1.id = t2.id", flat},
 		{"functions stay tight in a statement after one that doesn't parse",
 			`select count(*) from t tx ty; select left(s, 1), cast(a as int) from t`,
 			"select count(*) from t tx ty\n;\nSELECT left(s, 1), cast(a AS INT) FROM t", flat},
