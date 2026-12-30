@@ -6,7 +6,7 @@
 - **cmd/root.go**: Cobra CLI setup. Handles file input/output and invokes the formatter.
 - **formatter/**: Core formatting logic and configuration.
   - `format.go`, `rules.go`, `alias_as.go`: Formatting rules and orchestration (`alias_as.go` is `require_explicit_as`, driven by the parse tree).
-  - `statement_layout.go`: ALTER TABLE (#12) and UPDATE ... SET (#13) layout under `align_clauses`, including `leading_comma` for their lists; finds statements and list items from the parse tree of the rendered output.
+  - `statement_layout.go`: ALTER TABLE (#12), UPDATE ... SET (#13) and MERGE (#47) layout under `align_clauses`, including `leading_comma` for their lists; finds statements and list items from the parse tree of the rendered output.
   - `paren_spacing.go`: Space before `(` after a word, from the parse tree of the rendered output (none for functions, data types, table functions and identifiers; one after other keywords). Shares one parse with `statement_layout.go` via `formatRendered`.
   - `keyword_case.go`: `uppercase_keywords`; keywords are token types whose lexer rule is a literal word (from the generated lexer's literal names), excluding `id_` names and function names. Also `retypeKeywordNames`, run after every token rule: a keyword the tree parses as a name (a column called `join`) gets the ID token type so the token-type-driven renderer treats it as a name.
   - `identifier_case.go`: The `identifier_case` rule; finds identifiers from the parse tree (`id_` nodes that aren't function names).
