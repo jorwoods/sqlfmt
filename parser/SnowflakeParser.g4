@@ -4016,8 +4016,7 @@ id_
 // A table alias is any id_ except the words Snowflake bars as FROM-clause
 // table names/aliases (CROSS, FULL, INNER, JOIN, LATERAL, LEFT, NATURAL,
 // OUTER, RIGHT, USING -- the others aren't in id_). Excluding them keeps
-// `t LEFT JOIN u` a join rather than table t aliased LEFT -- without a
-// non-greedy alias, which SLL prediction can't decide -- while LEFT and
+// `t LEFT JOIN u` a join rather than table t aliased LEFT, while LEFT and
 // RIGHT stay usable as functions and all of them as column names.
 // https://docs.snowflake.com/en/sql-reference/reserved-keywords
 table_alias
@@ -4044,6 +4043,10 @@ join_side_function
 join_keyword
     : JOIN
     | OUTER
+    ;
+
+table_as_alias
+    : AS? table_alias
     ;
 
 keyword
@@ -4694,9 +4697,7 @@ by_name
     ;
 
 // A WITH clause starts a top-level query (query_statement) or a
-// parenthesized one; it isn't a query body by itself. Allowing a bare
-// with_expression here, plus juxtaposed query bodies in set_operators, made
-// every CTE ambiguous, which SLL prediction can't decide.
+// parenthesized one; it isn't a query body by itself.
 select_statement_in_parentheses
     : LR_BRACKET select_statement_in_parentheses RR_BRACKET
     | LR_BRACKET with_expression select_statement_in_parentheses RR_BRACKET
@@ -4758,10 +4759,6 @@ exclude_clause
 
 as_alias
     : AS? alias
-    ;
-
-table_as_alias
-    : AS? table_alias
     ;
 
 expression_elem

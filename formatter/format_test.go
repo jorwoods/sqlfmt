@@ -1558,8 +1558,8 @@ func TestFormat_PassesThroughBlockAndOwnLineComments(t *testing.T) {
 func TestParse_LocalGrammarFixes(t *testing.T) {
 	for _, input := range []string{
 		// table aliases exclude the words Snowflake bars as FROM-clause
-		// aliases, which stay usable as columns and functions (local; upstream
-		// merged a non-greedy alias instead, grammars-v4#5339)
+		// aliases, which stay usable as columns and functions (upstream,
+		// grammars-v4#5353)
 		`select a from t left join u on t.id = u.id`,
 		`select left, right, join, outer, left(s, 1), right(s, 2) from t`,
 		`create table t (left int, right int, join int, outer int)`,
@@ -1567,10 +1567,10 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
 		// bind variables (upstream, grammars-v4#5341)
 		`select * from t where a = ? and b = :name and c = :1`,
-		// a WITH clause inside parentheses (CTE ambiguity removed, grammars-v4#5349)
+		// a WITH clause inside parentheses (upstream, grammars-v4#5349)
 		`select * from (with t as (select 1 a) select a from t) s`,
 		`with a as (with b as (select 1 c) (select * from b) union (select * from b)) select * from a`,
-		// no '@' in unquoted identifiers (grammars-v4#5342)
+		// no '@' in unquoted identifiers (upstream, grammars-v4#5342)
 		`list@mystage`,
 		`copy into t from@mystage`,
 		`select "a@b" from t`,
