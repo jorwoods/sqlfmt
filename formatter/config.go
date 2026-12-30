@@ -41,6 +41,7 @@ type RulesConfig struct {
 	NewlineBeforeOrderBy          bool `yaml:"newline_before_order_by"`
 	NewlineBeforeHaving           bool `yaml:"newline_before_having"`
 	InlineOverride                bool `yaml:"inline_override"`
+	AlignAliases                  bool `yaml:"align_aliases"`
 	// IdentifierCase recases bare identifiers: "upper", "lower", or
 	// "preserve" (also the default when empty).
 	IdentifierCase                string `yaml:"identifier_case"`

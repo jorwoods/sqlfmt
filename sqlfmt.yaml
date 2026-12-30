@@ -29,4 +29,5 @@ rules:
   newline_before_order_by: false
   newline_before_having: false
   inline_override: false
+  align_aliases: false
   identifier_case: preserve
