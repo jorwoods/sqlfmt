@@ -45,6 +45,8 @@ var unarySignContextTypes = map[int]bool{
 	parser.SnowflakeLexerSTAR:   true,
 	parser.SnowflakeLexerMODULE: true,
 	parser.SnowflakeLexerCOLON:  true,
+	parser.SnowflakeLexerASSOC:  true,
+	parser.SnowflakeLexerARROW:  true,
 	parser.SnowflakeLexerSELECT: true,
 	parser.SnowflakeLexerWHERE:  true,
 	parser.SnowflakeLexerAND:    true,
@@ -698,7 +700,10 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 	prevIsUnarySign := false
 	for _, text := range tokens {
 		if prev != "" {
-			if text == "," || text == ";" || strings.HasPrefix(text, ")") {
+			if joinsIntoComment(prev, text) {
+				// never join two tokens into a comment start (`a - -1`)
+				out.WriteString(" ")
+			} else if text == "," || text == ";" || strings.HasPrefix(text, ")") {
 				// no space before ) or ),  or );
 			} else if prev == "(" {
 				// no space
@@ -726,8 +731,9 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
 				// no space before ( after function name
-			} else if !operatorSpacing && (operatorSymbols[text] || operatorSymbols[prev]) {
-				// compact mode: no space around operators
+			} else if !operatorSpacing && (operatorSymbols[text] || operatorSymbols[prev]) && !isUnarySignPosition(text, prev) {
+				// compact mode: no space around operators (a unary sign
+				// belongs to its value, which is spaced like any value)
 			} else {
 				out.WriteString(" ")
 			}
@@ -737,6 +743,14 @@ func joinTokens(tokens []string, operatorSpacing bool) string {
 		prev = text
 	}
 	return out.String()
+}
+
+// joinsIntoComment reports whether writing text right after prev would
+// start a comment: `-` then `-` (a line comment, as `a - -1` would become
+// in compact mode), or `/` then `*` or `/`.
+func joinsIntoComment(prev, text string) bool {
+	return strings.HasSuffix(prev, "-") && strings.HasPrefix(text, "-") ||
+		strings.HasSuffix(prev, "/") && (strings.HasPrefix(text, "*") || strings.HasPrefix(text, "/"))
 }
 
 // isPathOrCastOperator reports whether text is Snowflake's ':' semi-structured
@@ -757,7 +771,7 @@ func isPathOrCastOperator(text string) bool {
 var unarySignContextSymbols = map[string]bool{
 	"=": true, ">": true, ">=": true, "<": true, "<=": true,
 	"!=": true, "+": true, "-": true, "/": true, "*": true, "%": true,
-	":": true,
+	":": true, "=>": true, "->": true,
 }
 
 // unarySignContextKeywords are keyword texts after which a following '+' or
@@ -939,7 +953,10 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 			continue
 		}
 		if prev != "" {
-			if text == "," || strings.HasPrefix(text, ")") {
+			if joinsIntoComment(prev, text) {
+				// see joinTokens
+				out.WriteString(" ")
+			} else if text == "," || strings.HasPrefix(text, ")") {
 				// no space (the ')' prefix check also covers a ')' token
 				// whose text got " AS" suffixed onto it by require_explicit_as)
 			} else if prev == "(" || prev == "\n" {
@@ -966,8 +983,8 @@ func tokensToText(tokens antlr.TokenStream, cfg *Config) string {
 				// no space after a unary sign, e.g. -6
 			} else if text == "(" && isFunctionCallParen(prev) {
 				// no space before ( after function name
-			} else if !operatorSpacing && (operatorTokenTypes[ttype] || operatorTokenTypes[prevTtype]) {
-				// compact mode
+			} else if !operatorSpacing && (operatorTokenTypes[ttype] || operatorTokenTypes[prevTtype]) && !isUnarySignPositionType(ttype, prev, prevTtype) {
+				// compact mode (see joinTokens for unary signs)
 			} else {
 				out.WriteString(" ")
 			}

@@ -2305,3 +2305,75 @@ func TestFormat_StageReferences(t *testing.T) {
 		})
 	}
 }
+
+// TestFormat_UnarySigns is a regression test for #43: a '+' or '-' sign
+// stays attached to its operand wherever a value can appear -- after '=>',
+// '->', '[', IS DISTINCT FROM, as well as the usual operators, commas and
+// keywords -- under any config, and two tokens are never joined into a
+// comment (`a - -1` must not become `a--1`).
+func TestFormat_UnarySigns(t *testing.T) {
+	all := DefaultRules()
+	all.RequireExplicitAS, all.LeadingComma = true, true
+	configs := map[string]RulesConfig{
+		"default":     DefaultRules(),
+		"all":         all,
+		"operators":   {OperatorSpacing: true},
+		"select list": {FormatSelectList: true}, // no operator spacing
+		"align only":  {AlignClauses: true},
+	}
+	for _, tc := range []struct {
+		input string
+		signs []string // must appear in the output, ignoring case
+	}{
+		{"select f(a => -1) from t", []string{"=> -1"}},
+		{"select * from t at (offset => -60)", []string{"=> -60"}},
+		{"select * from t before (offset => -3600)", []string{"=> -3600"}},
+		{"select x -> -x from t", []string{"-> -x"}},
+		{"select arr[-1] from t", []string{"[-1]"}},
+		{"select [-1, -2]", []string{"[-1, -2]"}},
+		{"select a is distinct from -1 from t", []string{"from -1 from"}},
+		{"select -1, a, -a.b from t", []string{"-1,", "-a.b"}},
+		{"select a from t where a = -1 or a between -2 and -1", []string{"-1", "-2"}},
+		{"select a from t where a in (-1, -2)", []string{"(-1, -2)"}},
+		{"select case when a then -1 else -2 end from t", []string{"then -1", "else -2"}},
+		{"select a * -1, a % -1 from t", []string{"* -1", "% -1"}},
+		{"select dateadd(day, -1, current_date)", []string{", -1,"}},
+		{"insert into t values (-1, -2)", []string{"(-1, -2)"}},
+		{"update t set a = -1", []string{"-1"}},
+		{"select a from t order by -a", []string{"by -a"}},
+		{"select - - 1", []string{"- -1"}},
+		// doesn't parse (stage query, #44): the fallback heuristic applies
+		{"select f(a => -1) from @s", []string{"=> -1"}},
+	} {
+		for name, rules := range configs {
+			t.Run(name+"/"+tc.input, func(t *testing.T) {
+				got, err := Format(tc.input, &Config{Rules: rules})
+				if err != nil {
+					t.Fatal(err)
+				}
+				flat := strings.ToLower(strings.Join(strings.Fields(got), " "))
+				for _, sign := range tc.signs {
+					if !strings.Contains(flat, sign) {
+						t.Errorf("want %q in:\n%s", sign, got)
+					}
+				}
+			})
+		}
+	}
+	// a sign after a binary '-' must never be joined into a line comment
+	for name, rules := range configs {
+		t.Run(name+"/comment hazard", func(t *testing.T) {
+			got, err := Format("select a - -1, b / -1 from t", &Config{Rules: rules})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(got, "--") || strings.Contains(got, "/*") || strings.Contains(got, "//") {
+				t.Errorf("tokens joined into a comment:\n%s", got)
+			}
+		})
+	}
+	got, err := Format("select * from t at (offset => -60)", &Config{Rules: DefaultRules()})
+	if want := "SELECT *\n  FROM t AT (OFFSET => -60)"; err != nil || strings.TrimSpace(got) != want {
+		t.Errorf("got %q (%v), want %q", strings.TrimSpace(got), err, want)
+	}
+}
