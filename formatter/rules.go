@@ -404,6 +404,17 @@ func formatSelectListOnly(tokens antlr.TokenStream, cfg *Config) string {
 				itemTokens = append(itemTokens, text)
 				continue
 			}
+			if ttype == parser.SnowflakeLexerRR_BRACKET && itemParenDepth == 0 {
+				// This ')' closes the parens the SELECT is in -- a subquery
+				// with no clause after its select list -- so the list ends.
+				flushItem()
+				out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+				trailingComma = false
+				selectIdents = nil
+				inSelect = false
+				afterSelect = append(afterSelect, text)
+				continue
+			}
 			if ttype == parser.SnowflakeLexerRR_BRACKET {
 				itemParenDepth--
 				trailingComma = false
@@ -639,6 +650,24 @@ func alignClausesAndSelectList(tokens antlr.TokenStream, cfg *Config) string {
 			}
 			currentIndent = " "
 			inJoin, inOn = false, false
+			line = []string{text}
+			continue
+		}
+		if inSelect && ttype == parser.SnowflakeLexerRR_BRACKET && itemParenDepth == 0 {
+			// This ')' closes the parens the SELECT is in -- a subquery
+			// with no clause after its select list -- so the list ends and
+			// the ')' starts the text after it.
+			flushItem()
+			if len(selectIdents) > 0 {
+				selectWord := lastClauseText
+				if selectWord == "" {
+					selectWord = "SELECT"
+				}
+				out = append(out, selectListLines(selectIndent, itemIndent, selectWord, selectIdents, trailingComma, operatorSpacingEnabled(cfg))...)
+			}
+			trailingComma = false
+			selectIdents = nil
+			inSelect = false
 			line = []string{text}
 			continue
 		}

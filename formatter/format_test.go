@@ -1861,6 +1861,106 @@ func TestLeadingComma_AlterAndUpdate(t *testing.T) {
 	}
 }
 
+// TestMergeLayout checks #47's MERGE layout under align_clauses: USING, ON,
+// each WHEN branch, a branch's SET and an INSERT's VALUES start their own
+// lines, right-aligned with the other clause keywords at column 6 (WHEN is
+// a clause here, not CASE's), and SET's assignments are a list as in UPDATE.
+// A branch's AND condition stays on its WHEN line; ON's ANDs break as a
+// join's do.
+func TestMergeLayout(t *testing.T) {
+	andOr := alterRules
+	andOr.NewlineBeforeAndOr = true
+	leading := alterRules
+	leading.LeadingComma = true
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"update and insert branches",
+			`merge into t using s on t.id = s.id when matched then update set t.a = s.a, t.b = s.b when not matched then insert (id, a) values (s.id, s.a)`,
+			"MERGE INTO t\n USING s\n    ON t.id = s.id\n  WHEN MATCHED THEN UPDATE\n   SET t.a = s.a,\n       t.b = s.b\n  WHEN NOT MATCHED THEN INSERT (id, a)\nVALUES (s.id, s.a)", alterRules},
+		{"branch conditions stay on the WHEN line; ON's ANDs break",
+			`merge into t using s on t.id = s.id and t.k = s.k when matched and s.del = 1 and s.x is null then delete when matched then update set a = s.a when not matched and s.ok then insert values (s.id, s.a)`,
+			"MERGE INTO t\n USING s\n    ON t.id = s.id\n   AND t.k = s.k\n  WHEN MATCHED AND s.del = 1 AND s.x IS NULL THEN DELETE\n  WHEN MATCHED THEN UPDATE\n   SET a = s.a\n  WHEN NOT MATCHED AND s.ok THEN INSERT\nVALUES (s.id, s.a)", andOr},
+		{"target alias and a subquery source",
+			`merge into t tgt using (select id, a from s where x = 1) src on tgt.id = src.id when matched then delete`,
+			"MERGE INTO t tgt\n USING (\n   SELECT id, a\n     FROM s\n    WHERE x = 1\n ) src\n    ON tgt.id = src.id\n  WHEN MATCHED THEN DELETE", alterRules},
+		{"a subquery in a branch condition stays on the WHEN line",
+			`merge into t using s on t.id = s.id when matched and s.a not in (select a from blocked) then update set a = s.a`,
+			"MERGE INTO t\n USING s\n    ON t.id = s.id\n  WHEN MATCHED AND s.a NOT IN (\n    SELECT a\n      FROM blocked\n  ) THEN UPDATE\n   SET a = s.a", DefaultRules()},
+		{"leading_comma applies to SET's assignments",
+			`merge into t using s on t.id = s.id when matched then update set a = s.a, b = s.b, c = s.c`,
+			"MERGE INTO t\n USING s\n    ON t.id = s.id\n  WHEN MATCHED THEN UPDATE\n   SET a = s.a\n     , b = s.b\n     , c = s.c", leading},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got := FormatSQLWithConfig(tc.input, cfg)
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again := FormatSQLWithConfig(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+	t.Run("default config, through the guard", func(t *testing.T) {
+		got, err := Format(`merge into t using s on t.id = s.id when matched then update set a = s.a when not matched then insert (id, a) values (s.id, s.a);`, &Config{Rules: DefaultRules()})
+		want := "MERGE INTO t\n USING s\n    ON t.id = s.id\n  WHEN MATCHED THEN UPDATE\n   SET a = s.a\n  WHEN NOT MATCHED THEN INSERT (id, a)\nVALUES (s.id, s.a)\n;"
+		if err != nil || got != want {
+			t.Errorf("err %v\n--- got:\n%q\n--- want:\n%q", err, got, want)
+		}
+	})
+	t.Run("align_clauses off leaves MERGE on one line", func(t *testing.T) {
+		got := FormatSQLWithConfig(`merge into t using s on t.id = s.id when matched then delete`, &Config{Rules: RulesConfig{UppercaseKeywords: true, OperatorSpacing: true}})
+		if want := "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+// TestSelectList_EndsAtSubqueryClose is a regression test: a subquery's
+// select list with no FROM (or other clause) after it ran on past the
+// subquery's ')', so the renderer took the rest of the statement -- the
+// alias, a JOIN ... USING, a MERGE's INSERT and VALUES lists -- as more
+// select items. That broke those lists one item per line, and with a JOIN
+// it reordered tokens, so Format refused the statement.
+func TestSelectList_EndsAtSubqueryClose(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"JOIN ... USING after a FROM-less subquery",
+			`select * from (select 1 a, 2 b) s join u using (x, y)`,
+			"SELECT *\n  FROM (\n    SELECT 1 a, 2 b\n  ) s\n  JOIN u USING (x, y)", DefaultRules()},
+		{"MERGE INSERT and VALUES after a FROM-less USING subquery",
+			`merge into t using (select 1 a, 2 b) s on t.a = s.a when not matched then insert (a, b) values (s.a, coalesce(s.b, 0))`,
+			"MERGE INTO t\n USING (\n   SELECT 1 a, 2 b\n ) s\n    ON t.a = s.a\n  WHEN NOT MATCHED THEN INSERT (a, b)\nVALUES (s.a, coalesce(s.b, 0))", DefaultRules()},
+		{"a long FROM-less select list still breaks, and only it",
+			`select * from (select 1 a, 2 b, 3 c, 4 d) s join u using (x, y)`,
+			"SELECT *\n  FROM (\n    SELECT 1 a,\n           2 b,\n           3 c,\n           4 d\n  ) s\n  JOIN u USING (x, y)", DefaultRules()},
+		{"later statements' long select lists still break",
+			"select * from (select 1 a) s;\nselect geo, origin, returns, suspended from t;",
+			"SELECT *\n  FROM (\n    SELECT 1 a\n  ) s\n;\nSELECT geo,\n       origin,\n       returns,\n       suspended\n  FROM t\n;", DefaultRules()},
+		{"select-list-only rendering",
+			`select * from (select 1 a, 2 b, 3 c, 4 d) s join u using (x, y)`,
+			"SELECT *\nFROM (\n  SELECT 1 a,\n         2 b,\n         3 c,\n         4 d\n) s JOIN u USING (x, y)", RulesConfig{UppercaseKeywords: true, FormatSelectList: true, OperatorSpacing: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got, err := Format(tc.input, cfg)
+			if err != nil {
+				t.Fatalf("Format refused: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again, _ := Format(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+}
+
 // TestTrailingLineComments checks that a line comment after code on the
 // same line stays at the end of that code's line, verbatim, and that any
 // code the renderer put after it on that line moves to the next line, so

@@ -8,8 +8,9 @@ import (
 	"github.com/jorwoods/sqlfmt/parser"
 )
 
-// statementLayoutEdits lays out the ALTER TABLE (#12) and UPDATE (#13)
-// statements in sql, which the renderer leaves on one line:
+// statementLayoutEdits lays out the ALTER TABLE (#12), UPDATE (#13) and
+// MERGE (#47, see mergeEdits) statements in sql, which the renderer leaves
+// on one line:
 //
 //	ALTER TABLE orders                    UPDATE orders
 //	  ADD COLUMN discount NUMBER(10, 2),     SET total = total * 1.1,
@@ -26,9 +27,9 @@ import (
 // Statements are found from the parse tree of sql itself, so list items
 // come from the grammar (a comma inside coalesce(1, 2) doesn't split), and
 // statements the grammar can't parse are left alone. Only whitespace
-// between tokens changes, and the result is idempotent.
-func statementLayoutEdits(sql string, parsed *parsedSQL, leadingComma bool) []whitespaceEdit {
-	var edits []whitespaceEdit
+// between tokens changes, and the result is idempotent. merged reports
+// whether a MERGE was laid out, since that can move a subquery's '(' line.
+func statementLayoutEdits(sql string, parsed *parsedSQL, leadingComma, andOr bool) (edits []whitespaceEdit, merged bool) {
 	stream := parsed.stream
 	parsed.forEachTrustedTree(func(tree antlr.Tree, index func(antlr.Token) (int, bool)) {
 		var visit func(n antlr.Tree)
@@ -40,6 +41,10 @@ func statementLayoutEdits(sql string, parsed *parsedSQL, leadingComma bool) []wh
 			case *parser.Update_statementContext:
 				edits = append(edits, updateEdits(sql, stream, ctx, index, leadingComma)...)
 				return
+			case *parser.Merge_statementContext:
+				edits = append(edits, mergeEdits(sql, stream, ctx, index, leadingComma, andOr)...)
+				merged = true
+				return
 			}
 			for i := 0; i < n.GetChildCount(); i++ {
 				visit(n.GetChild(i))
@@ -47,22 +52,29 @@ func statementLayoutEdits(sql string, parsed *parsedSQL, leadingComma bool) []wh
 		}
 		visit(tree)
 	})
-	return edits
+	return edits, merged
 }
 
 // formatRendered applies the whitespace-only passes that need a parse of
-// the rendered SQL -- ALTER TABLE / UPDATE layout (under align_clauses) and
-// paren spacing. The parse reuses input's (in) through parseRendered rather
+// the rendered SQL -- ALTER TABLE / UPDATE / MERGE layout (under
+// align_clauses) and paren spacing. The parse reuses input's (in) through parseRendered rather
 // than parsing sql again, since parsing dominates their cost. Their edits
 // touch different gaps (before list items vs before '(').
 func formatRendered(input string, in *parsedSQL, sql string, rules RulesConfig) string {
 	parsed := parseRendered(input, in, sql, rules)
 	var edits []whitespaceEdit
+	merged := false
 	if rules.AlignClauses {
-		edits = append(edits, statementLayoutEdits(sql, parsed, rules.LeadingComma)...)
+		edits, merged = statementLayoutEdits(sql, parsed, rules.LeadingComma, rules.NewlineBeforeAndOr)
 	}
 	edits = append(edits, parenSpacingEdits(sql, parsed)...)
-	return applyWhitespaceEdits(sql, parsed.stream, edits)
+	sql = applyWhitespaceEdits(sql, parsed.stream, edits)
+	if merged {
+		// MERGE's USING moves to its own line, so a subquery source's
+		// contents are re-indented from it.
+		sql = indentSubqueries(sql, rules.IndentSubquery)
+	}
+	return sql
 }
 
 // whitespaceEdit replaces the whitespace before the token at index token
@@ -123,6 +135,156 @@ func updateEdits(sql string, stream antlr.TokenStream, update *parser.Update_sta
 		return edits
 	}
 	return append(edits, listEdits(sql, stream, index, setIdx, setIndent, items, leadingComma)...)
+}
+
+// mergeEdits returns the line breaks for one MERGE statement (#47):
+//
+//	MERGE INTO t
+//	 USING s
+//	    ON t.id = s.id
+//	   AND t.k = s.k
+//	  WHEN MATCHED AND s.del = 1 THEN DELETE
+//	  WHEN MATCHED THEN UPDATE
+//	   SET a = s.a,
+//	       b = s.b
+//	  WHEN NOT MATCHED THEN INSERT (id, a)
+//	VALUES (s.id, s.a)
+//
+// USING, ON, each WHEN, SET and VALUES start their own lines, right-aligned
+// with the other clause keywords; with andOr (newline_before_and_or), ON's
+// top-level ANDs and ORs do too, as a join's do. SET's assignments are a list, as in UPDATE. A
+// branch's condition (WHEN MATCHED AND ...) stays on its WHEN line: the
+// renderer's breaks in it are joined back (see joinBranchCondition).
+func mergeEdits(sql string, stream antlr.TokenStream, merge *parser.Merge_statementContext, index func(antlr.Token) (int, bool), leadingComma, andOr bool) []whitespaceEdit {
+	var edits []whitespaceEdit
+	clause := func(node antlr.TerminalNode, keyword string) (int, bool) {
+		if node == nil {
+			return 0, false
+		}
+		idx, ok := index(node.GetSymbol())
+		if !ok {
+			return 0, false
+		}
+		indent := clauseWidth - len(keyword)
+		edits = append(edits, whitespaceEdit{token: idx, text: "\n" + strings.Repeat(" ", indent)})
+		return idx, true
+	}
+	clause(merge.USING(), "USING")
+	clause(merge.ON(), "ON")
+	if on, ok := merge.Search_condition().(antlr.ParserRuleContext); ok && andOr && on != nil {
+		for _, op := range topLevelBooleanOps(on) {
+			clause(op, op.GetText())
+		}
+	}
+	matches, ok := merge.Merge_matches().(*parser.Merge_matchesContext)
+	if !ok || matches == nil {
+		return edits
+	}
+	for _, cond := range matches.AllMerge_cond() {
+		c := cond.(*parser.Merge_condContext)
+		for _, when := range c.AllWHEN() {
+			clause(when, "WHEN")
+		}
+		for _, search := range c.AllSearch_condition() {
+			edits = append(edits, joinBranchCondition(sql, stream, search.(antlr.ParserRuleContext), index)...)
+		}
+		for _, action := range c.AllMerge_update_delete() {
+			a := action.(*parser.Merge_update_deleteContext)
+			setIdx, ok := clause(a.SET(), "SET")
+			if !ok {
+				continue
+			}
+			var items []antlr.ParserRuleContext
+			for _, name := range a.AllColumn_name() {
+				items = append(items, name)
+			}
+			if len(items) > 1 {
+				edits = append(edits, listEdits(sql, stream, index, setIdx, clauseWidth-len("SET"), items, leadingComma)...)
+			}
+		}
+		if insert, ok := c.Merge_insert().(*parser.Merge_insertContext); ok && insert != nil {
+			clause(insert.VALUES(), "VALUES")
+		}
+	}
+	return edits
+}
+
+// topLevelBooleanOps returns the AND and OR operators joining a condition's
+// top-level terms, in order: not those inside parentheses, function calls
+// or other expressions, nor a BETWEEN's AND.
+func topLevelBooleanOps(cond antlr.Tree) []antlr.TerminalNode {
+	var ops []antlr.TerminalNode
+	var visit func(n antlr.Tree)
+	visit = func(n antlr.Tree) {
+		switch n.(type) {
+		case *parser.Search_conditionContext, *parser.PredicateContext, *parser.ExprContext:
+		default:
+			return
+		}
+		children := n.(antlr.ParserRuleContext).GetChildren()
+		if len(children) == 1 {
+			visit(children[0])
+			return
+		}
+		if len(children) != 3 {
+			return
+		}
+		op, ok := children[1].(antlr.TerminalNode)
+		if !ok {
+			return
+		}
+		switch op.GetSymbol().GetTokenType() {
+		case parser.SnowflakeLexerAND, parser.SnowflakeLexerOR:
+			visit(children[0])
+			ops = append(ops, op)
+			visit(children[2])
+		}
+	}
+	visit(cond)
+	return ops
+}
+
+// joinBranchCondition returns edits putting a MERGE branch's condition --
+// from the AND before it to the THEN after it -- back on its WHEN line:
+// each line break between its tokens outside parentheses becomes a space. A
+// subquery inside it keeps its lines (and is re-indented from the WHEN
+// line), as do breaks inside other parentheses.
+func joinBranchCondition(sql string, stream antlr.TokenStream, search antlr.ParserRuleContext, index func(antlr.Token) (int, bool)) []whitespaceEdit {
+	first, ok := index(search.GetStart())
+	if !ok {
+		return nil
+	}
+	last, ok := index(search.GetStop())
+	if !ok {
+		return nil
+	}
+	from := prevDefaultTokenIndex(stream, first) // the AND
+	to := nextDefaultTokenIndex(stream, last)    // the THEN
+	if from == -1 || to == -1 {
+		return nil
+	}
+	runes := []rune(sql)
+	var edits []whitespaceEdit
+	depth := 0
+	for i := from; i <= to; i++ {
+		tok := stream.Get(i)
+		if tok.GetChannel() != antlr.TokenDefaultChannel {
+			continue
+		}
+		switch tok.GetTokenType() {
+		case parser.SnowflakeLexerRR_BRACKET:
+			depth--
+			continue // a ')' keeps its line
+		}
+		if prev := prevDefaultTokenIndex(stream, i); depth == 0 && prev != -1 &&
+			strings.Contains(string(runes[stream.Get(prev).GetStop()+1:tok.GetStart()]), "\n") {
+			edits = append(edits, whitespaceEdit{token: i, text: " "})
+		}
+		if tok.GetTokenType() == parser.SnowflakeLexerLR_BRACKET {
+			depth++
+		}
+	}
+	return edits
 }
 
 // clauseWidth is the column the right-aligned clause keywords end at
