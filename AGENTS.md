@@ -13,6 +13,7 @@
   - `parse_scope.go`: Parsing. `parseScript` parses once, staged for speed (whole script with SLL; else each statement SLL-then-LL; else whole script LL), into a `parsedSQL` whose `forEachTrustedTree` gives tree-driven rules the trees they can trust. `parseRendered` reuses the input's parse for the rendered output by pairing tokens, instead of parsing it again.
   - `comments.go`: Re-inserts every comment, verbatim, into the rendered output as the pipeline's last step (renderers emit no comments). A trailing line comment is anchored to the token before it and stays at the end of that token's line.
   - `tree_render.go`: Prototype parse-tree renderer, not yet used by the formatting pipeline.
+  - `stage_ref.go`: `glueStageReferences`, run after the token rules: an `@` stage reference and the tokens written against it (`@db.sch.stg/path/`, `@~`, `@%t`) render as one unit, in the input's original text (#42).
   - `guard.go`: `Format`, the checked entry point the CLI uses. It refuses (error, no output) when the input can't be fully tokenized, or when the re-tokenized output's tokens or comments differ from the input beyond what the enabled rules intend.
   - `subquery_indent.go`: Indents multi-line subqueries (contents 2 past the `(` line, `)` on its own line), always; `indent_subquery` also breaks out one-line ones. Token-based and idempotent.
   - `config.go`: Loads/parses `sqlfmt.yaml` config, defines rule toggles, and validates non-boolean rule values (`identifier_case`).
