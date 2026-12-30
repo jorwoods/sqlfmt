@@ -90,6 +90,8 @@ func applyTokenRules(parsed *parsedSQL, rules RulesConfig) {
 	// Always, and last, since the rules above read keyword types: a keyword
 	// used as a name must render as a name.
 	retypeKeywordNames(parsed)
+	// After retypeKeywordNames: a sign takes its operand's (final) type.
+	glueUnarySigns(parsed)
 }
 
 func render(stream antlr.TokenStream, rules RulesConfig) string {
