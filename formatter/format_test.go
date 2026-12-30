@@ -1111,8 +1111,8 @@ var testCases = []formatTestCase{
 	},
 	{
 		name:     "identifier_case: a statement the grammar can't parse is left as written, later ones are recased",
-		input:    `select count(*) from identifier('T') Tx; select A from B`,
-		expected: "select count(*) from identifier('T') Tx\n;\nselect a from b",
+		input:    `select count(*) from T Tx Ty; select A from B`, // two aliases: invalid
+		expected: "select count(*) from T Tx Ty\n;\nselect a from b",
 		rules:    RulesConfig{OperatorSpacing: true, IdentifierCase: "lower"},
 	},
 	{
@@ -1178,6 +1178,9 @@ var requireExplicitASCorpus = []struct {
 	input   string
 	aliases []string
 }{
+	// IDENTIFIER(...) as a table source (#45; was in requireExplicitASUnparseable)
+	{`select count(*) cnt from identifier('t') tx`, []string{"cnt", "tx"}},
+	{`select count(*) cnt from identifier(:t) tx`, []string{"cnt", "tx"}},
 	// plain columns and tables
 	{`select a col_a, b as col_b from t`, []string{"col_a"}},
 	{`select t.a ta from t`, []string{"ta"}},
@@ -1264,14 +1267,15 @@ var requireExplicitASCorpus = []struct {
 	{`select transform(arr, x -> x + 1) tr from t`, []string{"tr"}},
 }
 
-// requireExplicitASUnparseable is valid Snowflake the grammar can't parse
-// yet (no IDENTIFIER(...) in a FROM clause). require_explicit_as
-// must leave these statements untouched rather than guess at aliases from
-// an error-recovered parse tree. Move a case to requireExplicitASCorpus
-// once the grammar supports it.
+// requireExplicitASUnparseable are statements the grammar can't parse (a
+// table with two aliases is invalid SQL, so these never will).
+// require_explicit_as must leave them untouched rather than guess at
+// aliases from an error-recovered parse tree. When a case here is valid
+// Snowflake the grammar later supports, move it to requireExplicitASCorpus
+// (as IDENTIFIER(...) in FROM was, #45).
 var requireExplicitASUnparseable = []string{
-	`select count(*) cnt from identifier('t') tx`,
-	`select count(*) cnt from identifier(:t) tx`,
+	`select count(*) cnt from t tx ty`,
+	`select count(*) cnt from t tx ty where a = :t`,
 }
 
 // TestRequireExplicitAS_Corpus checks that enabling require_explicit_as only
@@ -1304,7 +1308,7 @@ func TestRequireExplicitAS_Corpus(t *testing.T) {
 // TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements checks that a
 // statement the grammar can't parse doesn't keep AS out of the next one.
 func TestRequireExplicitAS_UnparseableDoesNotStopLaterStatements(t *testing.T) {
-	input := `select count(*) cnt from identifier(:t) tx; select a ca from t`
+	input := `select count(*) cnt from t tx ty; select a ca from t`
 	without := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true}})
 	want := strings.Replace(without, " ca ", " AS ca ", 1)
 	got := FormatSQLWithConfig(input, &Config{Rules: RulesConfig{OperatorSpacing: true, RequireExplicitAS: true}})
@@ -1570,6 +1574,8 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		// a WITH clause inside parentheses (upstream, grammars-v4#5349)
 		`select * from (with t as (select 1 a) select a from t) s`,
 		`with a as (with b as (select 1 c) (select * from b) union (select * from b)) select * from a`,
+		// IDENTIFIER(...) as a table source (local, #45)
+		`select * from identifier($tbl) t join identifier('u') u on t.a = u.a`,
 		// no '@' in unquoted identifiers (upstream, grammars-v4#5342)
 		`list@mystage`,
 		`copy into t from@mystage`,
@@ -1708,8 +1714,8 @@ func TestUppercaseKeywords_GrammarDriven(t *testing.T) {
 			`select 'select', "from" from t`,
 			`SELECT 'select', "from" FROM t`},
 		{"a statement the grammar can't parse is left as written",
-			`select count(*) from identifier('t') tx; select a from t`,
-			"select count(*) from identifier('t') tx\n;\nSELECT a FROM t"},
+			`select count(*) from t tx ty; select a from t`,
+			"select count(*) from t tx ty\n;\nSELECT a FROM t"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := FormatSQLWithConfig(tc.input, &Config{Rules: rules}); got != tc.want {
@@ -2027,8 +2033,8 @@ func TestParenSpacing(t *testing.T) {
 			"SELECT * FROM TABLE(flatten(input => x)) f, LATERAL SPLIT_TO_TABLE(t.v, '.') s, LATERAL (SELECT 1) l", flat},
 		{"IDENTIFIER stays tight", `create temp stage identifier('MyStage')`, "CREATE TEMP STAGE IDENTIFIER('MyStage')", flat},
 		{"functions stay tight in a statement after one that doesn't parse",
-			`select count(*) from identifier('t') tx; select left(s, 1), cast(a as int) from t`,
-			"select count(*) from identifier('t') tx\n;\nSELECT left(s, 1), cast(a AS INT) FROM t", flat},
+			`select count(*) from t tx ty; select left(s, 1), cast(a as int) from t`,
+			"select count(*) from t tx ty\n;\nSELECT left(s, 1), cast(a AS INT) FROM t", flat},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{Rules: tc.rules}
@@ -2374,6 +2380,31 @@ func TestFormat_UnarySigns(t *testing.T) {
 	}
 	got, err := Format("select * from t at (offset => -60)", &Config{Rules: DefaultRules()})
 	if want := "SELECT *\n  FROM t AT (OFFSET => -60)"; err != nil || strings.TrimSpace(got) != want {
+		t.Errorf("got %q (%v), want %q", strings.TrimSpace(got), err, want)
+	}
+}
+
+// TestFormat_IdentifierTableSource is a regression test for #45:
+// IDENTIFIER(...) names a table wherever a table name can go, so a FROM or
+// JOIN source written with it must parse -- otherwise the whole statement
+// skips the parse-driven rules and is left as written.
+func TestFormat_IdentifierTableSource(t *testing.T) {
+	for _, input := range []string{
+		`select * from identifier('my_table') t where a = 1`,
+		`select * from identifier($tbl) as t`,
+		`select * from identifier(:tbl)`,
+		`select a from t join identifier('db.sch.u') u on t.id = u.id`,
+		`select * from identifier('t') at (offset => -60)`,
+		`select * from table(identifier('t'))`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			if _, _, syntaxErrors := parseWithMode(input, false, false); syntaxErrors > 0 {
+				t.Errorf("%d syntax error(s)", syntaxErrors)
+			}
+		})
+	}
+	got, err := Format(`select * from identifier('my_table') t where a = 1`, &Config{Rules: DefaultRules()})
+	if want := "SELECT *\n  FROM IDENTIFIER('my_table') t\n WHERE a = 1"; err != nil || strings.TrimSpace(got) != want {
 		t.Errorf("got %q (%v), want %q", strings.TrimSpace(got), err, want)
 	}
 }
