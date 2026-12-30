@@ -1567,10 +1567,10 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
 		// bind variables (upstream, grammars-v4#5341)
 		`select * from t where a = ? and b = :name and c = :1`,
-		// a WITH clause inside parentheses (CTE ambiguity removed, grammars-v4#5349)
+		// a WITH clause inside parentheses (upstream, grammars-v4#5349)
 		`select * from (with t as (select 1 a) select a from t) s`,
 		`with a as (with b as (select 1 c) (select * from b) union (select * from b)) select * from a`,
-		// no '@' in unquoted identifiers (grammars-v4#5342)
+		// no '@' in unquoted identifiers (upstream, grammars-v4#5342)
 		`list@mystage`,
 		`copy into t from@mystage`,
 		`select "a@b" from t`,

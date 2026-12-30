@@ -4694,9 +4694,7 @@ by_name
     ;
 
 // A WITH clause starts a top-level query (query_statement) or a
-// parenthesized one; it isn't a query body by itself. Allowing a bare
-// with_expression here, plus juxtaposed query bodies in set_operators, made
-// every CTE ambiguous, which SLL prediction can't decide.
+// parenthesized one; it isn't a query body by itself.
 select_statement_in_parentheses
     : LR_BRACKET select_statement_in_parentheses RR_BRACKET
     | LR_BRACKET with_expression select_statement_in_parentheses RR_BRACKET
