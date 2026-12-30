@@ -2143,6 +2143,11 @@ func TestSLL_ParsesCommonStatements(t *testing.T) {
 		`select * from (with t as (select 1 a) select a from t) s`,
 		`update orders o set total = s.total from staging s where o.id = s.id`,
 		`select a from t where x in (select y from u) and z = 1`,
+		// order_item is just expr: listing id_ and num beside it made SLL
+		// commit to a bare id_ before a qualified column's '.'
+		`select a from t order by t.a`,
+		`select o.id from orders o where o.status = 'open' order by o.id desc, 2`,
+		`select a from t order by t.a + 1 nulls last`,
 	} {
 		t.Run(input, func(t *testing.T) {
 			stream, _ := lexStream(input, false)
@@ -2151,4 +2156,87 @@ func TestSLL_ParsesCommonStatements(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestParse_ExpressionPrecedence checks how a WHERE condition splits at its
+// top-level operator. Predicates (comparison, IS, IN, LIKE, RLIKE, BETWEEN)
+// bind tighter than NOT, which binds tighter than AND, then OR -- standard
+// SQL, and Snowflake's documented NOT > AND > OR. The grammar used to put
+// IS/IN/LIKE/RLIKE below AND/OR, so `a = 1 and b is null` parsed as
+// `(a = 1 and b) is null`.
+func TestParse_ExpressionPrecedence(t *testing.T) {
+	for _, tc := range []struct{ cond, want, skip string }{
+		{"a = 1 and b is null", "a = 1 | and | b is null", ""},
+		{"oldt.id is null or newt.id is null", "oldt.id is null | or | newt.id is null", ""},
+		{"a in (1, 2) or b like 'x%'", "a in (1, 2) | or | b like 'x%'", ""},
+		{"a is not distinct from b and c rlike 'x'", "a is not distinct from b | and | c rlike 'x'", ""},
+		{"a not in (select c from u) and d ilike 'x'", "a not in (select c from u) | and | d ilike 'x'", ""},
+		{"a like any ('a%', 'b%') and b = 1", "a like any ('a%', 'b%') | and | b = 1", ""},
+		{"b like 'x%' and c = 1", "b like 'x%' | and | c = 1", ""},
+		{"b not ilike 'x!%' escape '!' or c = 1", "b not ilike 'x!%' escape '!' | or | c = 1", ""},
+		{"a like any ('a!%') escape '!' and b = 1", "a like any ('a!%') escape '!' | and | b = 1", ""},
+		{"a is not distinct from b + 1 and c = 1", "a is not distinct from b + 1 | and | c = 1", ""},
+		{"x between 1 and 2 and y = 3", "x between 1 and 2 | and | y = 3",
+			// parses as `x between (1 and 2) and (y = 3)`: BETWEEN's middle
+			// bound is a full expr, which can contain AND
+			"BETWEEN's middle bound needs an expression level without AND/OR/NOT (issue #36, step 3)"},
+		{"x not between 1 and 2 or y = 3", "x not between 1 and 2 | or | y = 3", ""},
+		{"a + 1 between b and c * 2", "a + 1 | between | b | and | c * 2", ""},
+		{"a = 1 or b = 2 and c = 3", "a = 1 | or | b = 2 and c = 3", ""},
+		{"not a is null", "not | a is null", ""},
+	} {
+		t.Run(tc.cond, func(t *testing.T) {
+			if tc.skip != "" {
+				t.Skip(tc.skip)
+			}
+			input := "select 1 from t where " + tc.cond
+			_, tree, syntaxErrors := parseWithMode(input, false, false)
+			if syntaxErrors > 0 {
+				t.Fatalf("%d syntax error(s)", syntaxErrors)
+			}
+			if got := topLevelSplit(input, tree); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// topLevelSplit finds the WHERE clause's condition, descends through nodes
+// that only wrap a single child, and returns the source text of the first
+// node with several children, child by child, joined with " | ".
+func topLevelSplit(input string, tree antlr.Tree) string {
+	var where *parser.Where_clauseContext
+	var find func(n antlr.Tree)
+	find = func(n antlr.Tree) {
+		if w, ok := n.(*parser.Where_clauseContext); ok && where == nil {
+			where = w
+			return
+		}
+		for i := 0; i < n.GetChildCount(); i++ {
+			find(n.GetChild(i))
+		}
+	}
+	find(tree)
+	if where == nil {
+		return "no WHERE clause"
+	}
+	var node antlr.ParserRuleContext = where.Search_condition()
+	for node.GetChildCount() == 1 {
+		child, ok := node.GetChild(0).(antlr.ParserRuleContext)
+		if !ok {
+			break
+		}
+		node = child
+	}
+	runes := []rune(input)
+	var parts []string
+	for i := 0; i < node.GetChildCount(); i++ {
+		switch c := node.GetChild(i).(type) {
+		case antlr.TerminalNode:
+			parts = append(parts, c.GetText())
+		case antlr.ParserRuleContext:
+			parts = append(parts, string(runes[c.GetStart().GetStart():c.GetStop().GetStop()+1]))
+		}
+	}
+	return strings.Join(parts, " | ")
 }

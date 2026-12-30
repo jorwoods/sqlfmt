@@ -367,17 +367,13 @@ func (e *treeEmitter) emitSearchCondition(ctx parser.ISearch_conditionContext) [
 }
 
 // solePredicateExpr returns predicate's expr child when predicate matched
-// its catch-all "| expr" alternative (no comparison/BETWEEN/IN/LIKE/IS/...
-// set), nil otherwise.
+// its catch-all "| expr" alternative (no EXISTS or comparison ANY/ALL
+// subquery; BETWEEN, IN, LIKE and IS are expr alternatives), nil otherwise.
 func solePredicateExpr(p parser.IPredicateContext) parser.IExprContext {
-	if p.Comparison_operator() != nil || p.EXISTS() != nil || p.BETWEEN() != nil {
+	if p.Comparison_operator() != nil || p.EXISTS() != nil {
 		return nil
 	}
-	exprs := p.AllExpr()
-	if len(exprs) != 1 {
-		return nil
-	}
-	return exprs[0]
+	return p.Expr()
 }
 
 func (e *treeEmitter) emitExprCondition(ctx parser.IExprContext) []string {
@@ -440,12 +436,7 @@ func (e *treeEmitter) emitOrderByClause(ctx parser.IOrder_by_clauseContext, inde
 // whether each one already has an explicit direction.
 func (e *treeEmitter) emitOrderItem(ctx parser.IOrder_itemContext) string {
 	var base string
-	switch {
-	case ctx.Id_() != nil:
-		base = e.emitRuleRange(ctx.Id_().(antlr.ParserRuleContext))
-	case ctx.Num() != nil:
-		base = e.emitRuleRange(ctx.Num().(antlr.ParserRuleContext))
-	case ctx.Expr() != nil:
+	if ctx.Expr() != nil {
 		base = e.emitExpr(ctx.Expr())
 	}
 	dir := ""
