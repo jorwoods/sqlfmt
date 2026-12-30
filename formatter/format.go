@@ -85,6 +85,8 @@ func applyTokenRules(parsed *parsedSQL, rules RulesConfig) {
 	if rules.RemoveRedundantParens {
 		removeRedundantParens(stream)
 	}
+	// Always: a stage reference is one unit, written as in the input.
+	glueStageReferences(stream)
 	// Always, and last, since the rules above read keyword types: a keyword
 	// used as a name must render as a name.
 	retypeKeywordNames(parsed)

@@ -2240,3 +2240,68 @@ func topLevelSplit(input string, tree antlr.Tree) string {
 	}
 	return strings.Join(parts, " | ")
 }
+
+// TestFormat_StageReferences is a regression test for #42: a stage
+// reference (@name, @db.sch.name/path/, @~, @%table) is one unit with no
+// whitespace inside, but the lexer splits it into tokens (AT, ID, DOT,
+// DIVIDE, ...) that the renderer spaced like operators -- `@ mystage / a.csv`
+// -- which isn't valid SQL. Every stage reference must come out exactly as
+// written, in statements that parse and ones that don't, under any config.
+func TestFormat_StageReferences(t *testing.T) {
+	all := DefaultRules()
+	all.RequireExplicitAS, all.LeadingComma, all.IndentSubquery = true, true, true
+	configs := map[string]RulesConfig{
+		"default":     DefaultRules(),
+		"all":         all,
+		"align only":  {AlignClauses: true},
+		"select list": {FormatSelectList: true},
+		"operators":   {OperatorSpacing: true},
+		"compact":     {UppercaseKeywords: true},
+	}
+	for _, tc := range []struct{ input, stage string }{
+		{"list @mystage", "@mystage"},
+		{"list @db.sch.stg/path/", "@db.sch.stg/path/"},
+		{"list @~", "@~"},
+		{"list @~/staged/", "@~/staged/"},
+		{"list @%orders", "@%orders"},
+		{`list @"My Stage"/x/`, `@"My Stage"/x/`},
+		{"copy into t from @mystage/a.csv", "@mystage/a.csv"},
+		{"copy into @mystage/out/ from t", "@mystage/out/"},
+		{"remove @mystage pattern='.*'", "@mystage"},
+		{"put file:///tmp/a.csv @mystage/in/", "@mystage/in/"},
+		// don't parse (#44): spacing must survive the token-only path too
+		{"select $1, $2 from @mystage", "@mystage"},
+		{"select $1 from @mystage/path (file_format => 'csv')", "@mystage/path"},
+	} {
+		for name, rules := range configs {
+			t.Run(name+"/"+tc.input, func(t *testing.T) {
+				got, err := Format(tc.input, &Config{Rules: rules})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(got, tc.stage) {
+					t.Errorf("stage reference %q not kept intact:\n%s", tc.stage, got)
+				}
+			})
+		}
+	}
+
+	for _, tc := range []struct{ input, want string }{
+		{"list @mystage", "LIST @mystage"},
+		{"copy into t from @mystage/a/", "COPY INTO t\n  FROM @mystage/a/"},
+		// doesn't parse (a '.' in a stage path, #44), so its case is kept, but
+		// the stage reference must still be intact
+		{"copy into t from @mystage/a.csv", "copy into t\n  from @mystage/a.csv"},
+		{"select a from t join u on t.a = u.a", "SELECT a\n  FROM t\n  JOIN u\n    ON t.a = u.a"}, // unaffected
+	} {
+		t.Run("exact/"+tc.input, func(t *testing.T) {
+			got, err := Format(tc.input, &Config{Rules: DefaultRules()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(got) != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", strings.TrimSpace(got), tc.want)
+			}
+		})
+	}
+}
