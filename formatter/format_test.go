@@ -1576,6 +1576,8 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		`with a as (with b as (select 1 c) (select * from b) union (select * from b)) select * from a`,
 		// IDENTIFIER(...) as a table source (local, #45)
 		`select * from identifier($tbl) t join identifier('u') u on t.a = u.a`,
+		// stage queries and file names in stage paths (local, #44)
+		`select $1 from @mystage/data/2024/a.csv (pattern => '.*') t`,
 		// no '@' in unquoted identifiers (upstream, grammars-v4#5342)
 		`list@mystage`,
 		`copy into t from@mystage`,
@@ -2406,5 +2408,46 @@ func TestFormat_IdentifierTableSource(t *testing.T) {
 	got, err := Format(`select * from identifier('my_table') t where a = 1`, &Config{Rules: DefaultRules()})
 	if want := "SELECT *\n  FROM IDENTIFIER('my_table') t\n WHERE a = 1"; err != nil || strings.TrimSpace(got) != want {
 		t.Errorf("got %q (%v), want %q", strings.TrimSpace(got), err, want)
+	}
+}
+
+// TestParse_StageQueries is a regression test for #44: querying staged
+// files directly (FROM @stage[/path] [(FILE_FORMAT => ..., PATTERN => ...)]
+// [alias]) and stage paths with file names (a '.' in a segment) must parse,
+// or the statement skips every parse-driven rule.
+// https://docs.snowflake.com/en/user-guide/querying-stage
+func TestParse_StageQueries(t *testing.T) {
+	for _, input := range []string{
+		`select $1, $2 from @mystage`,
+		`select t.$1, t.$2 from @mystage t`,
+		`select $1 from @mystage/path/ (file_format => 'myformat', pattern => '.*[.]csv') as t`,
+		`select $1 from @db.sch.mystage/data/2024/ (pattern => '.*')`,
+		`select $1, metadata$filename from @~/staged/`,
+		`select $1 from @%orders`,
+		`select $1:a::string from @mystage/a.json t join u on t.$1:id = u.id`,
+		`copy into t from @mystage/a.csv`,
+		`copy into t from @mystage/dir/data.json.gz`,
+		`list @mystage/path/a.csv`,
+		`list @mystage/data/2024/01/`,
+		// options after a stage path still parse (a path part is any id_)
+		`put file:///tmp/a.csv @s/dir/ parallel=4 auto_compress=true`, // PUT's options are order-fixed in the grammar
+		`copy into t from @s/dir/ pattern='.*' file_format=(type=csv) on_error=continue`,
+		`get @s/dir/ file:///tmp/ parallel=4`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			if _, _, syntaxErrors := parseWithMode(input, false, false); syntaxErrors > 0 {
+				t.Errorf("%d syntax error(s)", syntaxErrors)
+			}
+		})
+	}
+	// parse-driven rules now apply: keywords are uppercased
+	got, err := Format(`select $1 from @mystage (file_format => 'f') t where $1 = 'x'`, &Config{Rules: DefaultRules()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"SELECT $1", "FILE_FORMAT => 'f'", "WHERE $1 = 'x'"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in:\n%s", want, got)
+		}
 	}
 }
