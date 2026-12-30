@@ -2033,6 +2033,56 @@ func TestAlignAliases(t *testing.T) {
 	})
 }
 
+// TestComments_AroundUncomparedTokens is a regression test for #59: the
+// guard leaves some tokens out of its comparison because a rule may add
+// them (AS under require_explicit_as, ASC under normalize_order_direction),
+// and comments were placed by the compared tokens only, so a comment next
+// to such a token in the input moved to its other side.
+func TestComments_AroundUncomparedTokens(t *testing.T) {
+	asRules := alterRules
+	asRules.RequireExplicitAS = true
+	ascRules := RulesConfig{UppercaseKeywords: true, AlignClauses: true, NormalizeOrderDirection: true}
+	for _, tc := range []struct {
+		name, input, want string
+		rules             RulesConfig
+	}{
+		{"block comment before AS",
+			`select e /* why */ as ee from t`,
+			"SELECT e /* why */ AS ee\n  FROM t", asRules},
+		{"own-line comment before AS",
+			"select e\n  -- why\n  as ee\nfrom t",
+			"SELECT e\n         -- why\n         AS ee\n  FROM t", asRules},
+		{"trailing line comment after AS",
+			"select e as -- why\n  ee from t",
+			"SELECT e AS -- why\n            ee\n  FROM t", asRules},
+		{"block comment before a table alias's AS",
+			`select a from orders /* src */ as o`,
+			"SELECT a\n  FROM orders /* src */ AS o", asRules},
+		{"block comment before ASC",
+			`select a from t order by a /* c */ asc`,
+			"SELECT a\n  FROM t\n ORDER BY a /* c */ ASC", ascRules},
+		// An AS the rule inserts has no input position; the comment stays
+		// next to the alias it preceded.
+		{"inserted AS: the comment stays before the alias",
+			`select e /* c */ ee from t`,
+			"SELECT e AS /* c */ ee\n  FROM t", asRules},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Rules: tc.rules}
+			got, err := Format(tc.input, cfg)
+			if err != nil {
+				t.Fatalf("Format refused: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("\n--- got:\n%s\n--- want:\n%s", got, tc.want)
+			}
+			if again, _ := Format(got, cfg); again != got {
+				t.Errorf("not idempotent\n--- once:\n%s\n--- twice:\n%s", got, again)
+			}
+		})
+	}
+}
+
 // TestTrailingLineComments checks that a line comment after code on the
 // same line stays at the end of that code's line, verbatim, and that any
 // code the renderer put after it on that line moves to the next line, so

@@ -23,6 +23,12 @@ import (
 // code the renderer put after it on that line moves to the next line (see
 // insertTrailingComment). If the token sequences don't pair up, output is
 // returned unchanged and Format refuses it.
+//
+// Tokens the guard doesn't compare, because a rule may add them (AS, ASC;
+// see normalizeGuardTokens), aren't paired, but a comment next to one
+// stays on its side of it (#59): uncomparedBetween counts those between
+// the comment and its anchor in the input, and the comment is placed past
+// as many of the output's.
 func passThroughComments(input, output string, rules RulesConfig) string {
 	inTokens, inComments, err := lexForGuard(input, rules)
 	if err != nil || len(inComments) == 0 {
@@ -43,6 +49,8 @@ func passThroughComments(input, output string, rules RulesConfig) string {
 	}
 
 	src := []rune(input)
+	outLen := len([]rune(output))
+	inUncompared, outUncompared := uncompared(inTokens, in), uncompared(outTokens, out)
 	var inserts []commentInsert
 	var trailers []trailingComment
 	anchor := 0
@@ -51,12 +59,28 @@ func passThroughComments(input, output string, rules RulesConfig) string {
 		for anchor < len(in) && in[anchor].start < c.start {
 			anchor++
 		}
+		// The output's uncompared tokens between the anchor's neighbours.
+		gap := uncomparedBetween(outUncompared, gapStart(out, anchor), gapEnd(out, anchor, outLen))
 		if trailing && anchor > 0 {
-			// belongs with the code before it on its line
-			trailers = append(trailers, trailingComment{after: anchor - 1, text: c.text})
+			// belongs with the code before it on its line, and after the
+			// uncompared tokens between that code and the comment
+			pos := out[anchor-1].stop + 1
+			if j := len(uncomparedBetween(inUncompared, in[anchor-1].stop+1, c.start)); j > 0 && j <= len(gap) {
+				pos = gap[j-1].stop + 1
+			}
+			trailers = append(trailers, trailingComment{after: anchor - 1, pos: pos, text: c.text})
 			continue
 		}
-		inserts = append(inserts, commentInsert{anchor: anchor, text: c.text, ownLine: ownLine})
+		// before the anchor, and before the uncompared tokens between the
+		// comment and the anchor
+		pos := outLen // the end of the output
+		if anchor < len(out) {
+			pos = out[anchor].start
+		}
+		if k := len(uncomparedBetween(inUncompared, c.stop+1, gapEnd(in, anchor, len(src)))); k > 0 && k <= len(gap) {
+			pos = gap[len(gap)-k].start
+		}
+		inserts = append(inserts, commentInsert{pos: pos, text: c.text, ownLine: ownLine})
 	}
 
 	// Each insertion is applied at a rune position in the output, from the
@@ -72,20 +96,17 @@ func passThroughComments(input, output string, rules RulesConfig) string {
 	var ops []op
 	for end := len(inserts); end > 0; {
 		start := end - 1
-		for start > 0 && inserts[start-1].anchor == inserts[end-1].anchor {
+		for start > 0 && inserts[start-1].pos == inserts[end-1].pos {
 			start--
 		}
 		group := inserts[start:end]
-		pos := len([]rune(output))
-		if group[0].anchor < len(out) {
-			pos = out[group[0].anchor].start
-		}
-		ops = append(ops, op{pos: pos, apply: func(r []rune) []rune { return insertComments(r, out, group) }})
+		pos := group[0].pos
+		ops = append(ops, op{pos: pos, apply: func(r []rune) []rune { return insertComments(r, pos, group) }})
 		end = start
 	}
 	for _, tc := range trailers {
 		tc := tc
-		pos := trailingCommentPos(out, tc.after)
+		pos := trailingCommentPos(out, tc.after, tc.pos)
 		ops = append(ops, op{pos: pos, trailing: true, apply: func(r []rune) []rune { return insertTrailingComment(r, pos, tc.text) }})
 	}
 	sort.SliceStable(ops, func(i, j int) bool {
@@ -105,14 +126,15 @@ func passThroughComments(input, output string, rules RulesConfig) string {
 // put back after its counterpart of the token at index after.
 type trailingComment struct {
 	after int // index into the normalized output tokens
+	pos   int // where it goes: after that token, or after uncompared tokens following it
 	text  string
 }
 
 // trailingCommentPos returns where a trailing comment after token after
-// goes: right after it, or after any commas directly following it, so the
-// comment can never swallow a comma (`a, -- note`).
-func trailingCommentPos(tokens []guardItem, after int) int {
-	pos := tokens[after].stop + 1
+// goes: at pos (just past that token, or past uncompared tokens after it),
+// or after any commas directly following, so the comment can never swallow
+// a comma (`a, -- note`).
+func trailingCommentPos(tokens []guardItem, after, pos int) int {
 	for k := after + 1; k < len(tokens) && tokens[k].ttype == parser.SnowflakeLexerCOMMA && tokens[k].start == pos; k++ {
 		pos = tokens[k].stop + 1
 	}
@@ -148,9 +170,52 @@ func insertTrailingComment(out []rune, pos int, text string) []rune {
 }
 
 type commentInsert struct {
-	anchor  int // index into the normalized output tokens; len means end of output
+	pos     int // rune offset in the output it goes before; len(output) means the end
 	text    string
 	ownLine bool
+}
+
+// uncompared returns the tokens of raw (a lexForGuard sequence) that the
+// guard leaves out of norm, its normalized form, in order.
+func uncompared(raw, norm []guardItem) []guardItem {
+	kept := make(map[int]bool, len(norm))
+	for _, t := range norm {
+		kept[t.start] = true
+	}
+	var out []guardItem
+	for _, t := range raw {
+		if !kept[t.start] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// uncomparedBetween returns the tokens of items that start in [from, to).
+func uncomparedBetween(items []guardItem, from, to int) []guardItem {
+	var out []guardItem
+	for _, t := range items {
+		if t.start >= from && t.start < to {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// gapStart and gapEnd bound the text between normalized tokens anchor-1 and
+// anchor: from just past the first (or the start) to the second (or end).
+func gapStart(tokens []guardItem, anchor int) int {
+	if anchor == 0 {
+		return 0
+	}
+	return tokens[anchor-1].stop + 1
+}
+
+func gapEnd(tokens []guardItem, anchor, end int) int {
+	if anchor < len(tokens) {
+		return tokens[anchor].start
+	}
+	return end
 }
 
 // commentPlacement reports whether comment c is alone on its line(s) in
@@ -177,11 +242,10 @@ func commentPlacement(src []rune, c guardItem) (ownLine, trailing bool) {
 	return startsLine && restBlank, false
 }
 
-// insertComments inserts the comments in group, which share an anchor,
-// before that anchor token in out (or at the end of out).
-func insertComments(out []rune, tokens []guardItem, group []commentInsert) []rune {
-	anchor := group[0].anchor
-	if anchor == len(tokens) {
+// insertComments inserts the comments in group, which share a position,
+// before the token at rune offset p in out (or at the end of out).
+func insertComments(out []rune, p int, group []commentInsert) []rune {
+	if p >= len(out) {
 		body := strings.TrimRight(string(out), " \t\r\n")
 		tail := string(out)[len(body):]
 		for _, c := range group {
@@ -190,7 +254,6 @@ func insertComments(out []rune, tokens []guardItem, group []commentInsert) []run
 		return []rune(body + tail)
 	}
 
-	p := tokens[anchor].start
 	lineStart := p
 	for lineStart > 0 && out[lineStart-1] != '\n' {
 		lineStart--
