@@ -1553,19 +1553,21 @@ func TestFormat_PassesThroughBlockAndOwnLineComments(t *testing.T) {
 }
 
 // TestParse_LocalGrammarFixes checks that statements depending on each local
-// grammar fix (listed in AGENTS.md, each proposed upstream) parse cleanly.
+// grammar fix (listed in AGENTS.md, each proposed upstream) parse cleanly,
+// along with fixes since merged upstream, kept as regression tests.
 func TestParse_LocalGrammarFixes(t *testing.T) {
 	for _, input := range []string{
 		// table aliases exclude the words Snowflake bars as FROM-clause
-		// aliases, which stay usable as columns and functions (grammars-v4#5339)
+		// aliases, which stay usable as columns and functions (local; upstream
+		// merged a non-greedy alias instead, grammars-v4#5339)
 		`select a from t left join u on t.id = u.id`,
 		`select left, right, join, outer, left(s, 1), right(s, 2) from t`,
 		`create table t (left int, right int, join int, outer int)`,
-		// window frames (grammars-v4#5340)
+		// window frames (upstream, grammars-v4#5340)
 		`select sum(a) over (order by b rows between unbounded preceding and current row) from t`,
-		// bind variables (grammars-v4#5341)
+		// bind variables (upstream, grammars-v4#5341)
 		`select * from t where a = ? and b = :name and c = :1`,
-		// a WITH clause inside parentheses (CTE ambiguity removed)
+		// a WITH clause inside parentheses (CTE ambiguity removed, grammars-v4#5349)
 		`select * from (with t as (select 1 a) select a from t) s`,
 		`with a as (with b as (select 1 c) (select * from b) union (select * from b)) select * from a`,
 		// no '@' in unquoted identifiers (grammars-v4#5342)
