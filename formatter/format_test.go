@@ -1558,8 +1558,8 @@ func TestFormat_PassesThroughBlockAndOwnLineComments(t *testing.T) {
 func TestParse_LocalGrammarFixes(t *testing.T) {
 	for _, input := range []string{
 		// table aliases exclude the words Snowflake bars as FROM-clause
-		// aliases, which stay usable as columns and functions (local; upstream
-		// merged a non-greedy alias instead, grammars-v4#5339)
+		// aliases, which stay usable as columns and functions (upstream,
+		// grammars-v4#5353)
 		`select a from t left join u on t.id = u.id`,
 		`select left, right, join, outer, left(s, 1), right(s, 2) from t`,
 		`create table t (left int, right int, join int, outer int)`,
