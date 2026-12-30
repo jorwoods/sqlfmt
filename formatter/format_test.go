@@ -1578,6 +1578,8 @@ func TestParse_LocalGrammarFixes(t *testing.T) {
 		`select * from identifier($tbl) t join identifier('u') u on t.a = u.a`,
 		// stage queries and file names in stage paths (local, #44)
 		`select $1 from @mystage/data/2024/a.csv (pattern => '.*') t`,
+		// dollar-quoted string constants as values (local, #37)
+		`select $$it's$$ as s from t where b = $$x$$`,
 		// no '@' in unquoted identifiers (upstream, grammars-v4#5342)
 		`list@mystage`,
 		`copy into t from@mystage`,
@@ -2464,6 +2466,57 @@ func TestFallbackFixtures_DoNotParse(t *testing.T) {
 	} {
 		if _, _, syntaxErrors := parseWithMode(input, false, false); syntaxErrors == 0 {
 			t.Errorf("%q now parses; pick another fallback fixture", input)
+		}
+	}
+}
+
+// TestDollarQuotedStrings is a regression test for #37: a dollar-quoted
+// string constant ($$...$$) is valid anywhere a string literal is, so it
+// must parse in expressions and options, and its contents -- arbitrary
+// text, often a function body -- must come out exactly as written.
+// https://docs.snowflake.com/en/sql-reference/data-types-text#dollar-quoted-string-constants
+func TestDollarQuotedStrings(t *testing.T) {
+	for _, input := range []string{
+		`select $$it's$$ as s from t`,
+		`select a from t where b = $$x$$ and c like $$%y%$$`,
+		`select concat($$a$$, 'b'), $$multi
+line$$ from t`,
+		`insert into t values ($$it's$$, 1)`,
+		`create table t (a int) comment = $$it's a table$$`,
+		`create function f() returns int language sql as $$ select 1 $$`,
+		`create procedure p() returns int language sql as $$ begin return 1; end $$`,
+		`execute immediate $$ select 1 $$`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			if _, _, syntaxErrors := parseWithMode(input, false, false); syntaxErrors > 0 {
+				t.Errorf("%d syntax error(s)", syntaxErrors)
+			}
+			all := DefaultRules()
+			all.IdentifierCase = "upper"
+			got, err := Format(input, &Config{Rules: all})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, quoted := range regexp.MustCompile(`(?s)\$\$.*?\$\$`).FindAllString(input, -1) {
+				if !strings.Contains(got, quoted) {
+					t.Errorf("dollar-quoted string %q not kept exactly:\n%s", quoted, got)
+				}
+			}
+		})
+	}
+	got, err := Format(`select $$it's$$ s from t where b = $$x$$`, &Config{Rules: DefaultRules()})
+	if want := "SELECT $$it's$$ s\n  FROM t\n WHERE b = $$x$$"; err != nil || strings.TrimSpace(got) != want {
+		t.Errorf("got %q (%v), want %q", strings.TrimSpace(got), err, want)
+	}
+
+	// the guard compares a dollar-quoted string's contents exactly, as for
+	// a quoted string: a rule that changed them must be refused
+	for _, tc := range []struct{ input, output string }{
+		{`select $$abc$$ from t`, `SELECT $$ABC$$ FROM t`},
+		{`create function f() returns int language sql as $$ select 1 $$`, `CREATE FUNCTION f() RETURNS INT LANGUAGE SQL AS $$ SELECT 1 $$`},
+	} {
+		if err := checkFormatted(tc.input, tc.output, DefaultRules()); err == nil {
+			t.Errorf("guard accepted a changed dollar-quoted string: %q -> %q", tc.input, tc.output)
 		}
 	}
 }
