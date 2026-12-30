@@ -2277,8 +2277,10 @@ func TestFormat_StageReferences(t *testing.T) {
 		{"copy into @mystage/out/ from t", "@mystage/out/"},
 		{"remove @mystage pattern='.*'", "@mystage"},
 		{"put file:///tmp/a.csv @mystage/in/", "@mystage/in/"},
-		// don't parse (#44): spacing must survive the token-only path too
+		// stage queries (parse since #44)
 		{"select $1, $2 from @mystage", "@mystage"},
+		// doesn't parse (two aliases: invalid SQL): the token-only path
+		{"select $1 from @mystage/dir/a.csv tx ty", "@mystage/dir/a.csv"},
 		{"select $1 from @mystage/path (file_format => 'csv')", "@mystage/path"},
 	} {
 		for name, rules := range configs {
@@ -2297,9 +2299,8 @@ func TestFormat_StageReferences(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{"list @mystage", "LIST @mystage"},
 		{"copy into t from @mystage/a/", "COPY INTO t\n  FROM @mystage/a/"},
-		// doesn't parse (a '.' in a stage path, #44), so its case is kept, but
-		// the stage reference must still be intact
-		{"copy into t from @mystage/a.csv", "copy into t\n  from @mystage/a.csv"},
+		// a file name in a stage path (parses since #44)
+		{"copy into t from @mystage/a.csv", "COPY INTO t\n  FROM @mystage/a.csv"},
 		{"select a from t join u on t.a = u.a", "SELECT a\n  FROM t\n  JOIN u\n    ON t.a = u.a"}, // unaffected
 	} {
 		t.Run("exact/"+tc.input, func(t *testing.T) {
@@ -2350,8 +2351,8 @@ func TestFormat_UnarySigns(t *testing.T) {
 		{"update t set a = -1", []string{"-1"}},
 		{"select a from t order by -a", []string{"by -a"}},
 		{"select - - 1", []string{"- -1"}},
-		// doesn't parse (stage query, #44): the fallback heuristic applies
-		{"select f(a => -1) from @s", []string{"=> -1"}},
+		// doesn't parse (two aliases: invalid SQL): the fallback heuristic applies
+		{"select f(a => -1) from t tx ty", []string{"=> -1"}},
 	} {
 		for name, rules := range configs {
 			t.Run(name+"/"+tc.input, func(t *testing.T) {
@@ -2448,6 +2449,21 @@ func TestParse_StageQueries(t *testing.T) {
 	for _, want := range []string{"SELECT $1", "FILE_FORMAT => 'f'", "WHERE $1 = 'x'"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("want %q in:\n%s", want, got)
+		}
+	}
+}
+
+// TestFallbackFixtures_DoNotParse keeps the statements other tests use to
+// exercise the token-only (unparseable) path honest: if the grammar ever
+// accepts one, those tests silently stop covering that path.
+func TestFallbackFixtures_DoNotParse(t *testing.T) {
+	for _, input := range []string{
+		`select f(a => -1) from t tx ty`,
+		`select $1 from @mystage/dir/a.csv tx ty`,
+		`select count(*) from t tx ty`,
+	} {
+		if _, _, syntaxErrors := parseWithMode(input, false, false); syntaxErrors == 0 {
+			t.Errorf("%q now parses; pick another fallback fixture", input)
 		}
 	}
 }
