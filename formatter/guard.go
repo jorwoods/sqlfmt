@@ -106,7 +106,9 @@ func lexForGuard(sql string, rules RulesConfig) (tokens, comments []guardItem, e
 
 func guardTokenKey(item guardItem, rules RulesConfig) string {
 	switch item.ttype {
-	case parser.SnowflakeLexerSTRING:
+	case parser.SnowflakeLexerSTRING, parser.SnowflakeLexerDBL_DOLLAR:
+		// a string's contents, dollar-quoted ones included (often a whole
+		// function body), are compared exactly
 		return item.text
 	case parser.SnowflakeLexerDOUBLE_QUOTE_ID, parser.SnowflakeLexerDOUBLE_QUOTE_BLANK:
 		// With strip_quotes, a quoted name may match the bare name it becomes
